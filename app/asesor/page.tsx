@@ -1,4 +1,4 @@
-// app/asesor/page.tsx
+// app/asesor/page.tsx ubocacion 
 import { createClient } from '@/utils/supabase/server';
 import { getSession } from '@/utils/auth';
 import { redirect } from 'next/navigation';

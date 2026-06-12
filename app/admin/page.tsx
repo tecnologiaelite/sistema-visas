@@ -1,0 +1,380 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import { createClient } from '@/utils/supabase/client'
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
+import * as XLSX from 'xlsx'
+import Link from 'next/link'
+
+// --- INTERFACES ---
+interface Cliente {
+  id: string;
+  nombre: string;
+  telefono: string; 
+  costo_total: number;
+  saldo_pendiente: number;
+  fecha_registro: string;
+  estado_visa?: string;
+  fecha_cas?: string;
+  fecha_consulado?: string;
+  notas?: string; 
+  observaciones_seguimiento?: string;
+  servicios_config?: { nombre: string } | null;
+  usuarios?: { nombre: string } | null;
+}
+
+interface Servicio {
+  id: number;
+  nombre: string;
+  precio_base: number;
+}
+
+interface EstructuraStats {
+  name: string;
+  trámites: number;
+  recaudado: number;
+}
+
+export default function AdminDashboard() {
+  const [clientes, setClientes] = useState<Cliente[]>([])
+  const [stats, setStats] = useState<EstructuraStats[]>([])
+  const [totals, setTotals] = useState({ clientes: 0, recaudado: 0, pendiente: 0 })
+  
+  const [mounted, setMounted] = useState(false)
+  const [clienteExpandido, setClienteExpandido] = useState<string | null>(null)
+  const [servicios, setServicios] = useState<Servicio[]>([])
+  const [isServiciosModalOpen, setIsServiciosModalOpen] = useState(false)
+  const [nuevoServicio, setNuevoServicio] = useState({ nombre: '', precio_base: '' })
+
+  const [fechaInicio, setFechaInicio] = useState('')
+  const [fechaFin, setFechaFin] = useState('')
+  const [busqueda, setBusqueda] = useState('')
+  
+  const supabase = createClient()
+
+  useEffect(() => {
+    setMounted(true)
+    fetchData()
+    fetchServicios()
+  }, [fechaInicio, fechaFin]) // Se dispara automáticamente cuando cambias cualquier fecha
+
+  async function fetchData() {
+    // 1. Base de la Query
+    let query = supabase
+      .from('clientes')
+      .select(`
+        id, 
+        nombre, 
+        telefono, 
+        costo_total, 
+        saldo_pendiente, 
+        fecha_registro, 
+        estado_visa, 
+        fecha_cas, 
+        fecha_consulado, 
+        notas, 
+        observaciones_seguimiento,
+        usuarios(nombre), 
+        servicios_config(nombre)
+      `)
+
+    // 2. APLICACIÓN REAL DEL FILTRO DE FECHAS EN SUPABASE
+    if (fechaInicio) {
+      // Clientes creados desde el inicio de ese día (00:00:00)
+      query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
+    }
+    if (fechaFin) {
+      // Clientes creados hasta el final de ese día (23:59:59)
+      query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
+    }
+
+    // Ordenar por más recientes por defecto
+    query = query.order('fecha_registro', { ascending: false })
+
+    const { data, error } = await query
+
+    if (error) {
+      console.error("Error al traer clientes filtrados:", error)
+      return
+    }
+
+    if (!data) return
+    
+    const listaClientes = data as unknown as Cliente[]
+    setClientes(listaClientes)
+
+    // Los KPIs se recalculan exclusivamente basándose en los registros devuelvos del filtro
+    const rec = listaClientes.reduce((acc, curr) => acc + (curr.costo_total - curr.saldo_pendiente), 0)
+    const pen = listaClientes.reduce((acc, curr) => acc + curr.saldo_pendiente, 0)
+    setTotals({ clientes: listaClientes.length, recaudado: rec, pendiente: pen })
+
+    // La gráfica mapea exactamente el espectro temporal elegido
+    const agrupado = listaClientes.reduce((acc: Record<string, EstructuraStats>, curr: Cliente) => {
+      const nombre = curr.usuarios?.nombre || 'Sin Asignar'
+      if (!acc[nombre]) acc[nombre] = { name: nombre, trámites: 0, recaudado: 0 }
+      acc[nombre].trámites += 1
+      acc[nombre].recaudado += (curr.costo_total - curr.saldo_pendiente)
+      return acc
+    }, {})
+    setStats(Object.values(agrupado))
+  }
+
+  async function fetchServicios() {
+    const { data } = await supabase.from('servicios_config').select('*').order('id', { ascending: true })
+    if (data) setServicios(data)
+  }
+
+  async function agregarServicio() {
+    if (!nuevoServicio.nombre || !nuevoServicio.precio_base) return
+    const { error } = await supabase.from('servicios_config').insert([{ 
+      nombre: nuevoServicio.nombre, 
+      precio_base: parseFloat(nuevoServicio.precio_base) 
+    }])
+    if (!error) {
+      setNuevoServicio({ nombre: '', precio_base: '' })
+      fetchServicios()
+    }
+  }
+
+  async function eliminarServicio(id: number) {
+    if(!confirm("¿Eliminar este servicio?")) return
+    await supabase.from('servicios_config').delete().eq('id', id)
+    fetchServicios()
+  }
+
+  const exportarExcel = () => {
+    const datosExcel = stats.map(s => ({
+      'Asesor': s.name, 'Total Trámites': s.trámites, 'Recaudado ($)': s.recaudado,
+      'Periodo': `${fechaInicio || 'Inicio'} al ${fechaFin || 'Hoy'}`
+    }));
+    const hoja = XLSX.utils.json_to_sheet(datosExcel);
+    const libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, hoja, 'Reporte Productividad');
+    XLSX.writeFile(libro, `Reporte_Visa_${new Date().toISOString().split('T')[0]}.xlsx`);
+  };
+
+  // Mantiene la búsqueda reactiva en tiempo real sobre los datos ya filtrados por fecha
+  const clientesFiltrados = clientes.filter(c => 
+    c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
+    (c.usuarios?.nombre?.toLowerCase() || '').includes(busqueda.toLowerCase())
+  )
+
+  const toggleExpansión = (id: string) => {
+    setClienteExpandido(clienteExpandido === id ? null : id)
+  }
+
+  const COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
+
+  return (
+    <div className="p-8 max-w-7xl mx-auto space-y-8 pb-20">
+      
+      {/* HEADER */}
+      <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
+        <div>
+          <h1 className="text-4xl font-black text-slate-900 tracking-tighter uppercase italic">Trámites Visa Tijuana</h1>
+          <p className="text-slate-400 font-bold text-xs uppercase tracking-widest mt-1">Panel administrativo central</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button onClick={() => setIsServiciosModalOpen(true)} className="bg-white border-2 border-indigo-100 text-indigo-600 px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-indigo-50 transition shadow-sm">
+            Gestionar Servicios
+          </button>
+          <Link href="/admin/usuarios" className="bg-white border-2 border-slate-200 text-slate-700 px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-slate-50 transition shadow-sm">
+            Configurar Personal
+          </Link>
+          <button onClick={exportarExcel} className="bg-slate-900 text-white px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-indigo-600 transition-all shadow-lg">
+            Descargar Excel
+          </button>
+        </div>
+      </header>
+
+      {/* KPIs */}
+      <section className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <div className="bg-white p-6 rounded-[2rem] border-2 border-slate-100 flex flex-col gap-2 shadow-sm justify-center">
+           <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
+           <div className="grid grid-cols-2 gap-2">
+             <input type="date" value={fechaInicio} onChange={(e) => setFechaInicio(e.target.value)} className="text-xs font-bold p-2.5 bg-slate-50 rounded-xl outline-none text-slate-900 border border-slate-200 focus:border-indigo-500" />
+             <input type="date" value={fechaFin} onChange={(e) => setFechaFin(e.target.value)} className="text-xs font-bold p-2.5 bg-slate-50 rounded-xl outline-none text-slate-900 border border-slate-200 focus:border-indigo-500" />
+           </div>
+        </div>
+        <div className="bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm">
+          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Expedientes</p>
+          <p className="text-4xl font-black text-slate-900 tracking-tighter">{totals.clientes}</p>
+        </div>
+        <div className="bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm">
+          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Caja</p>
+          <p className="text-4xl font-black text-emerald-600 tracking-tighter">${totals.recaudado.toLocaleString()}</p>
+        </div>
+        <div className="bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm">
+          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Pendiente</p>
+          <p className="text-4xl font-black text-rose-600 tracking-tighter">${totals.pendiente.toLocaleString()}</p>
+        </div>
+      </section>
+
+      {/* GRÁFICA */}
+      <div className="bg-white p-10 rounded-[3rem] border border-slate-200 shadow-sm h-[400px] w-full min-w-0 flex flex-col">
+        <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter mb-6">Productividad por Asesor</h3>
+        <div className="flex-1 w-full min-w-0 relative">
+          {mounted && stats.length > 0 ? (
+            <ResponsiveContainer width="100%" height="95%">
+              <BarChart data={stats} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12, fontWeight: 'bold'}} dy={10} />
+                <YAxis axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12}} />
+                <Tooltip cursor={{fill: '#f8fafc'}} contentStyle={{borderRadius: '20px', border: 'none', boxShadow: '0 10px 15px rgba(0,0,0,0.05)', fontWeight: 'bold'}} />
+                <Bar dataKey="trámites" radius={[10, 10, 10, 10]} barSize={50}>
+                  {stats.map((_, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-slate-400 font-bold text-xs uppercase tracking-widest">
+              No hay datos disponibles en el rango de fechas seleccionado
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* TABLA DE CLIENTES */}
+      <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
+        <div className="p-8 border-b flex justify-between items-center bg-slate-50/30">
+          <div>
+            <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">Listado de Expedientes</h3>
+            <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-0.5">* Haz clic en la fila de un cliente para ver su expediente completo</p>
+          </div>
+          <input 
+            type="text" placeholder="Buscar cliente o asesor..." 
+            value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
+            className="w-72 px-5 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
+          />
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left table-fixed min-w-[800px]">
+            <thead className="bg-slate-50/50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
+              <tr>
+                <th className="px-8 py-5 w-[30%]">Cliente</th>
+                <th className="px-8 py-5 w-[20%]">Asesor Asignado</th>
+                <th className="px-8 py-5 w-[20%]">Estado Financiero</th>
+                <th className="px-8 py-5 text-right w-[15%]">Saldo</th>
+                <th className="px-8 py-5 text-center w-[15%]">WhatsApp</th>
+              </tr>
+            </thead>
+            
+            {clientesFiltrados.map((c) => (
+              <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
+                <tr 
+                  onClick={() => toggleExpansión(c.id)}
+                  className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''}`}
+                >
+                  <td className="px-8 py-5">
+                    <div className="flex flex-col">
+                      <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
+                      <span className="text-[10px] text-slate-400 font-bold mt-0.5">{c.telefono}</span>
+                    </div>
+                  </td>
+                  <td className="px-8 py-5 font-bold text-slate-600">{c.usuarios?.nombre || 'Sin asignar'}</td>
+                  <td className="px-8 py-5">
+                    <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase ${c.saldo_pendiente === 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                      {c.saldo_pendiente === 0 ? 'Liquidado' : 'Pendiente'}
+                    </span>
+                  </td>
+                  <td className="px-8 py-5 text-right font-black text-slate-700 italic">${c.saldo_pendiente.toLocaleString()}</td>
+                  <td className="px-8 py-5 text-center" onClick={(e) => e.stopPropagation()}>
+                    {c.saldo_pendiente > 0 && (
+                      <a 
+                        href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${c.saldo_pendiente}.`)}`} 
+                        target="_blank" className="inline-flex p-2.5 bg-green-50 text-green-600 rounded-xl hover:bg-green-600 hover:text-white transition-all"
+                      >
+                        <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
+                      </a>
+                    )}
+                  </td>
+                </tr>
+
+                {clienteExpandido === c.id && (
+                  <tr className="bg-slate-50/50">
+                    <td colSpan={5} className="px-8 py-6 border-l-4 border-indigo-600">
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 text-slate-800">
+                        <div className="md:col-span-4 space-y-4">
+                          <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                            <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Tipo de Servicio</span>
+                            <span className="text-xs font-black bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full uppercase inline-block">
+                              {c.servicios_config?.nombre || 'VISA CONSULAR'}
+                            </span>
+                          </div>
+                          <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                            <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
+                            <span className="text-xs font-black text-slate-800 uppercase italic">
+                              {c.estado_visa ? `⏳ ${c.estado_visa}` : '⚠️ Sin estatus registrado'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm text-center">
+                              <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Cita CAS</span>
+                              <span className="text-xs font-bold text-slate-700">{c.fecha_cas || '-- / -- / --'}</span>
+                            </div>
+                            <div className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm text-center">
+                              <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
+                              <span className="text-xs font-bold text-slate-700">{c.fecha_consulado || '-- / -- / --'}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="md:col-span-8 grid grid-cols-1 gap-4">
+                          <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col">
+                            <span className="text-[8px] font-black text-amber-500 uppercase tracking-widest block mb-1">Notas Iniciales del Trámite</span>
+                            <p className="text-xs font-black text-slate-700 uppercase italic leading-relaxed">
+                              {c.notas || 'Sin notas registradas.'}
+                            </p>
+                          </div>
+                          <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col min-h-[100px]">
+                            <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-2">Bitácora y Observaciones de Seguimiento</span>
+                            <p className="text-xs font-medium text-slate-600 whitespace-pre-wrap leading-relaxed flex-1">
+                              {c.observaciones_seguimiento || 'No hay actualizaciones de seguimiento por parte del asesor todavía.'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            ))}
+          </table>
+        </div>
+      </div>
+
+      {/* MODAL SERVICIOS */}
+      {isServiciosModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
+          <div className="bg-white w-full max-w-2xl rounded-[3rem] p-10 shadow-2xl relative">
+            <button onClick={() => setIsServiciosModalOpen(false)} className="absolute top-8 right-8 text-slate-300 hover:text-rose-500">
+              <svg xmlns="http://www.w3.org/2000/xl" className="h-9 w-9" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            <h2 className="text-2xl font-black mb-8 uppercase italic text-slate-800">Servicios</h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8 bg-slate-50 p-6 rounded-[2rem]">
+              <div className="md:col-span-2">
+                <input type="text" value={nuevoServicio.nombre} onChange={(e) => setNuevoServicio({...nuevoServicio, nombre: e.target.value})} placeholder="Nombre del servicio" className="w-full p-3 rounded-xl border text-slate-900 font-bold" />
+              </div>
+              <input type="number" value={nuevoServicio.precio_base} onChange={(e) => setNuevoServicio({...nuevoServicio, precio_base: e.target.value})} placeholder="Precio" className="w-full p-3 rounded-xl border text-slate-900 font-bold" />
+              <button onClick={agregarServicio} className="md:col-span-3 bg-indigo-600 text-white py-3 rounded-xl font-black uppercase">Añadir</button>
+            </div>
+            <div className="max-h-60 overflow-y-auto space-y-3">
+              {servicios.map(s => (
+                <div key={s.id} className="flex justify-between items-center p-4 border rounded-2xl">
+                  <div>
+                    <p className="font-black text-slate-800 uppercase text-sm">{s.nombre}</p>
+                    <p className="text-xs font-bold text-indigo-600">${s.precio_base}</p>
+                  </div>
+                  <button onClick={() => eliminarServicio(s.id)} className="p-2 text-slate-300 hover:text-rose-500">
+                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

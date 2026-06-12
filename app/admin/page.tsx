@@ -1,4 +1,4 @@
-//admin/page.tsx
+//admin/page
 
 'use client'
 

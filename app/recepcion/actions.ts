@@ -56,3 +56,13 @@ export async function registrarAbono(clienteId: string, monto: number) {
   revalidatePath('/recepcion')
   return { success: true }
 }
+
+export async function eliminarCliente(clienteId: string) {
+  const supabase = await createClient()
+  const { error } = await supabase.from('clientes').delete().eq('id', clienteId)
+  
+  if (error) return { success: false, error: error.message }
+  
+  revalidatePath('/recepcion')
+  return { success: true }
+}

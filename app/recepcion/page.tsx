@@ -2,9 +2,11 @@
 import { createClient } from '@/utils/supabase/server';
 import { getSession } from '@/utils/auth';
 import { redirect } from 'next/navigation';
-import { registrarCliente, registrarAbono } from '@/app/recepcion/actions';
+import { registrarCliente, registrarAbono, eliminarCliente } from '@/app/recepcion/actions';
 import ModalAltaRecepcion from '@/components/ModalAltaRecepcion';
+import ModalAltaCliente from '@/components/ModalAltaCliente';
 import AccionesCaja from '@/components/AccionesCaja';
+import BotonEliminarCliente from '@/components/BotonEliminarCliente';
 
 interface RecepcionPageProps {
   searchParams: Promise<{ q?: string; start?: string; end?: string }>;
@@ -17,7 +19,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
   const fechaFin = sParams.end || '';
 
   const session = await getSession();
-  
   if (!session || (session.rol !== 'recepcion' && session.rol !== 'admin')) {
     redirect('/login');
   }
@@ -34,26 +35,14 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
   // 2. Consulta de la Tabla
   let query = supabase
     .from('clientes')
-    .select(`
-      id,
-      nombre,
-      telefono,
-      costo_total,
-      total_pagado,
-      fecha_registro,
-      estado_visa,
-      usuarios!clientes_agente_id_fkey(nombre),
-      servicios_config(nombre)
-    `);
+    .select(`id, nombre, telefono, correo, edad, sexo, tipo_servicio_id, agente_id, costo_total, total_pagado, fecha_registro, fecha_cas, fecha_consulado, notas, estado_visa, usuarios!clientes_agente_id_fkey(nombre), servicios_config(nombre)`);
 
   if (searchTerm) {
     query = query.or(`nombre.ilike.%${searchTerm}%,telefono.ilike.%${searchTerm}%`);
   }
-
   if (fechaInicio) {
     query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`);
   }
-  
   if (fechaFin) {
     query = query.lte('fecha_registro', `${fechaFin}T23:59:59`);
   }
@@ -70,16 +59,24 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
     }
   }
 
+  // 4. Server Action intermedia para ELIMINAR cliente
+  async function manejarEliminarForm(formData: FormData) {
+    'use server'
+    const clienteId = formData.get('cliente_id') as string;
+    if (clienteId) {
+      await eliminarCliente(clienteId);
+    }
+  }
+
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6 pb-20">
-      
       {/* HEADER */}
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-3xl font-black text-slate-900 tracking-tighter uppercase italic">Módulo de Recepción</h1>
           <p className="text-slate-400 font-bold text-xs uppercase tracking-widest mt-1">Control y Registro de Expedientes</p>
         </div>
-        
+
         <ModalAltaRecepcion 
           servicios={servicios} 
           asesores={asesores} 
@@ -130,7 +127,7 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                 <th className="px-6 py-5 text-center w-[25%]">Acciones de Caja</th>
               </tr>
             </thead>
-            
+         
             <tbody className="divide-y divide-slate-100 text-sm">
               {clientes && clientes.length > 0 ? (
                 clientes.map((item) => {
@@ -148,7 +145,16 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                       {/* CLIENTE */}
                       <td className="px-6 py-5">
                         <div className="flex flex-col">
-                          <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
+                            {/* Botón de Editar - PASANDO TODAS LAS PROPS */}
+                            <ModalAltaCliente 
+                              cliente={c} 
+                              servicios={servicios} 
+                              asesores={asesores}
+                              action={registrarCliente} 
+                            />
+                          </div>
                           <span className="text-[10px] text-slate-400 font-bold mt-0.5">{c.telefono || 'Sin teléfono'}</span>
                         </div>
                       </td>
@@ -187,14 +193,23 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
                       {/* ACCIONES DE CAJA CLIENTE */}
                       <td className="px-6 py-5 text-center">
-                        <AccionesCaja 
-                          clienteId={c.id}
-                          clienteNombre={c.nombre}
-                          telefono={c.telefono}
-                          saldoRestante={saldoRestante}
-                          esCompleto={esCompleto}
-                          manejarAbonoAction={manejarAbonoForm}
-                        />
+                        <div className="flex items-center justify-center gap-2">
+                          <AccionesCaja 
+                            clienteId={c.id}
+                            clienteNombre={c.nombre}
+                            telefono={c.telefono}
+                            saldoRestante={saldoRestante}
+                            esCompleto={esCompleto}
+                            manejarAbonoAction={manejarAbonoForm}
+                          />
+
+                          {/* BOTÓN ELIMINAR - Ahora usa el Client Component */}
+                          <BotonEliminarCliente 
+                            clienteId={c.id}
+                            clienteNombre={c.nombre}
+                            action={manejarEliminarForm}
+                          />
+                        </div>
                       </td>
                     </tr>
                   );
@@ -210,7 +225,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
           </table>
         </div>
       </div>
-
     </div>
   );
 }

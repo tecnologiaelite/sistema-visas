@@ -1,7 +1,5 @@
-//admin/page
-
+// app/admin/page.tsx
 'use client'
-
 import { useEffect, useState } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
@@ -12,25 +10,23 @@ import Link from 'next/link'
 interface Cliente {
   id: string;
   nombre: string;
-  telefono: string; 
+  telefono: string;
   costo_total: number;
   saldo_pendiente: number;
   fecha_registro: string;
   estado_visa?: string;
   fecha_cas?: string;
   fecha_consulado?: string;
-  notas?: string; 
+  notas?: string;
   observaciones_seguimiento?: string;
   servicios_config?: { nombre: string } | null;
   usuarios?: { nombre: string } | null;
 }
-
 interface Servicio {
   id: number;
   nombre: string;
   precio_base: number;
 }
-
 interface EstructuraStats {
   name: string;
   trámites: number;
@@ -40,77 +36,58 @@ interface EstructuraStats {
 export default function AdminDashboard() {
   const [clientes, setClientes] = useState<Cliente[]>([])
   const [stats, setStats] = useState<EstructuraStats[]>([])
-  const [totals, setTotals] = useState({ clientes: 0, recaudado: 0, pendiente: 0 })
-  
+  const [totals, setTotals] = useState({ clientes: 0, recaudado: 0, pendiente: 0, faltaCita: 0 })
   const [mounted, setMounted] = useState(false)
   const [clienteExpandido, setClienteExpandido] = useState<string | null>(null)
   const [servicios, setServicios] = useState<Servicio[]>([])
   const [isServiciosModalOpen, setIsServiciosModalOpen] = useState(false)
   const [nuevoServicio, setNuevoServicio] = useState({ nombre: '', precio_base: '' })
-
   const [fechaInicio, setFechaInicio] = useState('')
   const [fechaFin, setFechaFin] = useState('')
   const [busqueda, setBusqueda] = useState('')
-  
+  const [mostrarSoloPendientes, setMostrarSoloPendientes] = useState(false)
+  // NUEVO: Filtro de falta de cita
+  const [mostrarSoloFaltaCita, setMostrarSoloFaltaCita] = useState(false)
+
   const supabase = createClient()
 
   useEffect(() => {
     setMounted(true)
     fetchData()
     fetchServicios()
-  }, [fechaInicio, fechaFin]) // Se dispara automáticamente cuando cambias cualquier fecha
+  }, [fechaInicio, fechaFin])
 
   async function fetchData() {
-    // 1. Base de la Query
     let query = supabase
       .from('clientes')
-      .select(`
-        id, 
-        nombre, 
-        telefono, 
-        costo_total, 
-        saldo_pendiente, 
-        fecha_registro, 
-        estado_visa, 
-        fecha_cas, 
-        fecha_consulado, 
-        notas, 
-        observaciones_seguimiento,
-        usuarios(nombre), 
-        servicios_config(nombre)
-      `)
+      .select(`id, nombre, telefono, costo_total, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
 
-    // 2. APLICACIÓN REAL DEL FILTRO DE FECHAS EN SUPABASE
-    if (fechaInicio) {
-      // Clientes creados desde el inicio de ese día (00:00:00)
-      query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
-    }
-    if (fechaFin) {
-      // Clientes creados hasta el final de ese día (23:59:59)
-      query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
-    }
-
-    // Ordenar por más recientes por defecto
+    if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
+    if (fechaFin) query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
     query = query.order('fecha_registro', { ascending: false })
 
     const { data, error } = await query
-
     if (error) {
       console.error("Error al traer clientes filtrados:", error)
       return
     }
-
     if (!data) return
-    
+
     const listaClientes = data as unknown as Cliente[]
     setClientes(listaClientes)
 
-    // Los KPIs se recalculan exclusivamente basándose en los registros devuelvos del filtro
     const rec = listaClientes.reduce((acc, curr) => acc + (curr.costo_total - curr.saldo_pendiente), 0)
     const pen = listaClientes.reduce((acc, curr) => acc + curr.saldo_pendiente, 0)
-    setTotals({ clientes: listaClientes.length, recaudado: rec, pendiente: pen })
+    
+    // NUEVO: Contar cuántos tienen falta de cita
+    const faltaCitaCount = listaClientes.filter(c => {
+      const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
+      const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
+      return esVisa && (!c.fecha_cas || !c.fecha_consulado)
+    }).length
 
-    // La gráfica mapea exactamente el espectro temporal elegido
+    setTotals({ clientes: listaClientes.length, recaudado: rec, pendiente: pen, faltaCita: faltaCitaCount })
+
     const agrupado = listaClientes.reduce((acc: Record<string, EstructuraStats>, curr: Cliente) => {
       const nombre = curr.usuarios?.nombre || 'Sin Asignar'
       if (!acc[nombre]) acc[nombre] = { name: nombre, trámites: 0, recaudado: 0 }
@@ -128,9 +105,9 @@ export default function AdminDashboard() {
 
   async function agregarServicio() {
     if (!nuevoServicio.nombre || !nuevoServicio.precio_base) return
-    const { error } = await supabase.from('servicios_config').insert([{ 
-      nombre: nuevoServicio.nombre, 
-      precio_base: parseFloat(nuevoServicio.precio_base) 
+    const { error } = await supabase.from('servicios_config').insert([{
+      nombre: nuevoServicio.nombre,
+      precio_base: parseFloat(nuevoServicio.precio_base)
     }])
     if (!error) {
       setNuevoServicio({ nombre: '', precio_base: '' })
@@ -155,11 +132,23 @@ export default function AdminDashboard() {
     XLSX.writeFile(libro, `Reporte_Visa_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
-  // Mantiene la búsqueda reactiva en tiempo real sobre los datos ya filtrados por fecha
-  const clientesFiltrados = clientes.filter(c => 
-    c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-    (c.usuarios?.nombre?.toLowerCase() || '').includes(busqueda.toLowerCase())
-  )
+  // NUEVO: Función helper para detectar si un cliente tiene falta de cita
+  const tieneFaltaDeCita = (c: Cliente): boolean => {
+    const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
+    const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
+    return esVisa && (!c.fecha_cas || !c.fecha_consulado)
+  }
+
+  const clientesFiltrados = clientes.filter(c => {
+    const coincideBusqueda =
+      c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
+      (c.usuarios?.nombre?.toLowerCase() || '').includes(busqueda.toLowerCase())
+    const esPendiente = c.saldo_pendiente > 0
+    const coincideFiltroPendiente = mostrarSoloPendientes ? esPendiente : true
+    // NUEVO: Filtro de falta de cita
+    const coincideFaltaCita = mostrarSoloFaltaCita ? tieneFaltaDeCita(c) : true
+    return coincideBusqueda && coincideFiltroPendiente && coincideFaltaCita
+  })
 
   const toggleExpansión = (id: string) => {
     setClienteExpandido(clienteExpandido === id ? null : id)
@@ -169,14 +158,12 @@ export default function AdminDashboard() {
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8 pb-20">
-      
       {/* HEADER */}
       <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
         <div>
           <h1 className="text-4xl font-black text-slate-900 tracking-tighter uppercase italic">Trámites Visa Tijuana</h1>
           <p className="text-slate-400 font-bold text-xs uppercase tracking-widest mt-1">Panel administrativo central</p>
         </div>
-
         <div className="flex flex-wrap items-center gap-3">
           <button onClick={() => setIsServiciosModalOpen(true)} className="bg-white border-2 border-indigo-100 text-indigo-600 px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-indigo-50 transition shadow-sm">
             Gestionar Servicios
@@ -190,14 +177,14 @@ export default function AdminDashboard() {
         </div>
       </header>
 
-      {/* KPIs */}
-      <section className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+      {/* KPIs - Ahora con 5 tarjetas */}
+      <section className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <div className="bg-white p-6 rounded-[2rem] border-2 border-slate-100 flex flex-col gap-2 shadow-sm justify-center">
-           <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
-           <div className="grid grid-cols-2 gap-2">
-             <input type="date" value={fechaInicio} onChange={(e) => setFechaInicio(e.target.value)} className="text-xs font-bold p-2.5 bg-slate-50 rounded-xl outline-none text-slate-900 border border-slate-200 focus:border-indigo-500" />
-             <input type="date" value={fechaFin} onChange={(e) => setFechaFin(e.target.value)} className="text-xs font-bold p-2.5 bg-slate-50 rounded-xl outline-none text-slate-900 border border-slate-200 focus:border-indigo-500" />
-           </div>
+          <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
+          <div className="grid grid-cols-2 gap-2">
+            <input type="date" value={fechaInicio} onChange={(e) => setFechaInicio(e.target.value)} className="text-xs font-bold p-2.5 bg-slate-50 rounded-xl outline-none text-slate-900 border border-slate-200 focus:border-indigo-500" />
+            <input type="date" value={fechaFin} onChange={(e) => setFechaFin(e.target.value)} className="text-xs font-bold p-2.5 bg-slate-50 rounded-xl outline-none text-slate-900 border border-slate-200 focus:border-indigo-500" />
+          </div>
         </div>
         <div className="bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm">
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Expedientes</p>
@@ -207,9 +194,31 @@ export default function AdminDashboard() {
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Caja</p>
           <p className="text-4xl font-black text-emerald-600 tracking-tighter">${totals.recaudado.toLocaleString()}</p>
         </div>
-        <div className="bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm">
+        {/* TARJETA PENDIENTE CLICABLE */}
+        <div 
+          onClick={() => { setMostrarSoloPendientes(!mostrarSoloPendientes); if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false); }}
+          className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloPendientes ? 'ring-2 ring-rose-500 bg-rose-50/50' : 'hover:bg-slate-50'}`}
+        >
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Pendiente</p>
           <p className="text-4xl font-black text-rose-600 tracking-tighter">${totals.pendiente.toLocaleString()}</p>
+          {mostrarSoloPendientes && (
+            <p className="text-[9px] font-black text-rose-600 mt-2 uppercase tracking-wider">
+              * Filtrando pendientes (clic para quitar)
+            </p>
+          )}
+        </div>
+        {/* NUEVA TARJETA: FALTA CITA */}
+        <div 
+          onClick={() => { setMostrarSoloFaltaCita(!mostrarSoloFaltaCita); if (mostrarSoloPendientes) setMostrarSoloPendientes(false); }}
+          className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloFaltaCita ? 'ring-2 ring-amber-500 bg-amber-50/50' : 'hover:bg-slate-50'}`}
+        >
+          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Falta Cita</p>
+          <p className="text-4xl font-black text-amber-600 tracking-tighter">{totals.faltaCita}</p>
+          {mostrarSoloFaltaCita && (
+            <p className="text-[9px] font-black text-amber-600 mt-2 uppercase tracking-wider">
+              * Filtrando sin cita (clic para quitar)
+            </p>
+          )}
         </div>
       </section>
 
@@ -241,7 +250,14 @@ export default function AdminDashboard() {
       <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-8 border-b flex justify-between items-center bg-slate-50/30">
           <div>
-            <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">Listado de Expedientes</h3>
+            <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">
+              Listado de Expedientes
+              {mostrarSoloFaltaCita && (
+                <span className="ml-3 inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider align-middle">
+                  ⚠️ Solo falta cita
+                </span>
+              )}
+            </h3>
             <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-0.5">* Haz clic en la fila de un cliente para ver su expediente completo</p>
           </div>
           <input 
@@ -256,102 +272,127 @@ export default function AdminDashboard() {
               <tr>
                 <th className="px-8 py-5 w-[30%]">Cliente</th>
                 <th className="px-8 py-5 w-[20%]">Asesor Asignado</th>
-                <th className="px-8 py-5 w-[20%]">Estado Financiero</th>
+                <th className="px-8 py-5 w-[20%]">Estado / Cita</th>
                 <th className="px-8 py-5 text-right w-[15%]">Saldo</th>
                 <th className="px-8 py-5 text-center w-[15%]">WhatsApp</th>
               </tr>
             </thead>
-            
-            {clientesFiltrados.map((c) => (
-              <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
-                <tr 
-                  onClick={() => toggleExpansión(c.id)}
-                  className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''}`}
-                >
-                  <td className="px-8 py-5">
-                    <div className="flex flex-col">
-                      <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
-                      <span className="text-[10px] text-slate-400 font-bold mt-0.5">{c.telefono}</span>
-                    </div>
-                  </td>
-                  <td className="px-8 py-5 font-bold text-slate-600">{c.usuarios?.nombre || 'Sin asignar'}</td>
-                  <td className="px-8 py-5">
-                    <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase ${c.saldo_pendiente === 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                      {c.saldo_pendiente === 0 ? 'Liquidado' : 'Pendiente'}
-                    </span>
-                  </td>
-                  <td className="px-8 py-5 text-right font-black text-slate-700 italic">${c.saldo_pendiente.toLocaleString()}</td>
-                  <td className="px-8 py-5 text-center" onClick={(e) => e.stopPropagation()}>
-                    {c.saldo_pendiente > 0 && (
-                      <a 
-                        href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${c.saldo_pendiente}.`)}`} 
-                        target="_blank" className="inline-flex p-2.5 bg-green-50 text-green-600 rounded-xl hover:bg-green-600 hover:text-white transition-all"
-                      >
-                        <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
-                      </a>
-                    )}
+            {clientesFiltrados.length === 0 ? (
+              <tbody>
+                <tr>
+                  <td colSpan={5} className="px-8 py-12 text-center text-slate-400 font-bold text-xs uppercase tracking-widest">
+                    No hay clientes que coincidan con el filtro actual
                   </td>
                 </tr>
-
-                {clienteExpandido === c.id && (
-                  <tr className="bg-slate-50/50">
-                    <td colSpan={5} className="px-8 py-6 border-l-4 border-indigo-600">
-                      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 text-slate-800">
-                        <div className="md:col-span-4 space-y-4">
-                          <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
-                            <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Tipo de Servicio</span>
-                            <span className="text-xs font-black bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full uppercase inline-block">
-                              {c.servicios_config?.nombre || 'VISA CONSULAR'}
-                            </span>
-                          </div>
-                          <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
-                            <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
-                            <span className="text-xs font-black text-slate-800 uppercase italic">
-                              {c.estado_visa ? `⏳ ${c.estado_visa}` : '⚠️ Sin estatus registrado'}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm text-center">
-                              <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Cita CAS</span>
-                              <span className="text-xs font-bold text-slate-700">{c.fecha_cas || '-- / -- / --'}</span>
-                            </div>
-                            <div className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm text-center">
-                              <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
-                              <span className="text-xs font-bold text-slate-700">{c.fecha_consulado || '-- / -- / --'}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="md:col-span-8 grid grid-cols-1 gap-4">
-                          <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col">
-                            <span className="text-[8px] font-black text-amber-500 uppercase tracking-widest block mb-1">Notas Iniciales del Trámite</span>
-                            <p className="text-xs font-black text-slate-700 uppercase italic leading-relaxed">
-                              {c.notas || 'Sin notas registradas.'}
-                            </p>
-                          </div>
-                          <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col min-h-[100px]">
-                            <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-2">Bitácora y Observaciones de Seguimiento</span>
-                            <p className="text-xs font-medium text-slate-600 whitespace-pre-wrap leading-relaxed flex-1">
-                              {c.observaciones_seguimiento || 'No hay actualizaciones de seguimiento por parte del asesor todavía.'}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                )}
               </tbody>
-            ))}
+            ) : (
+              clientesFiltrados.map((c) => {
+                const faltaCita = tieneFaltaDeCita(c);
+                return (
+                  <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
+                    <tr 
+                      onClick={() => toggleExpansión(c.id)}
+                      className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''}`}
+                    >
+                      <td className="px-8 py-5">
+                        <div className="flex flex-col">
+                          <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
+                          <span className="text-[10px] text-slate-400 font-bold mt-0.5">{c.telefono}</span>
+                        </div>
+                      </td>
+                      <td className="px-8 py-5 font-bold text-slate-600">{c.usuarios?.nombre || 'Sin asignar'}</td>
+                      <td className="px-8 py-5">
+                        <div className="flex flex-col gap-1">
+                          <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase inline-block w-fit ${c.saldo_pendiente === 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            {c.saldo_pendiente === 0 ? 'Liquidado' : 'Pendiente'}
+                          </span>
+                          {/* NUEVO: Badge de falta de cita */}
+                          {faltaCita && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 w-fit animate-pulse">
+                              <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
+                                <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                              </svg>
+                              FALTA CITA
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-8 py-5 text-right font-black text-slate-700 italic">${c.saldo_pendiente.toLocaleString()}</td>
+                      <td className="px-8 py-5 text-center" onClick={(e) => e.stopPropagation()}>
+                        {c.saldo_pendiente > 0 && (
+                          <a 
+                            href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${c.saldo_pendiente}.`)}`} 
+                            target="_blank" className="inline-flex p-2.5 bg-green-50 text-green-600 rounded-xl hover:bg-green-600 hover:text-white transition-all"
+                          >
+                            <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                    {clienteExpandido === c.id && (
+                      <tr className="bg-slate-50/50">
+                        <td colSpan={5} className="px-8 py-6 border-l-4 border-indigo-600">
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 text-slate-800">
+                            <div className="md:col-span-4 space-y-4">
+                              <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                                <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Tipo de Servicio</span>
+                                <span className="text-xs font-black bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full uppercase inline-block">
+                                  {c.servicios_config?.nombre || 'VISA CONSULAR'}
+                                </span>
+                              </div>
+                              <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                                <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
+                                <span className="text-xs font-black text-slate-800 uppercase italic">
+                                  {c.estado_visa ? `⏳ ${c.estado_visa}` : '⚠️ Sin estatus registrado'}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_cas ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
+                                  <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Cita CAS</span>
+                                  <span className={`text-xs font-bold ${!c.fecha_cas ? 'text-amber-700' : 'text-slate-700'}`}>
+                                    {c.fecha_cas || '⚠️ Sin asignar'}
+                                  </span>
+                                </div>
+                                <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_consulado ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
+                                  <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
+                                  <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>
+                                    {c.fecha_consulado || '⚠️ Sin asignar'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="md:col-span-8 grid grid-cols-1 gap-4">
+                              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col">
+                                <span className="text-[8px] font-black text-amber-500 uppercase tracking-widest block mb-1">Notas Iniciales del Trámite</span>
+                                <p className="text-xs font-black text-slate-700 uppercase italic leading-relaxed">
+                                  {c.notas || 'Sin notas registradas.'}
+                                </p>
+                              </div>
+                              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col min-h-[100px]">
+                                <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-2">Bitácora y Observaciones de Seguimiento</span>
+                                <p className="text-xs font-medium text-slate-600 whitespace-pre-wrap leading-relaxed flex-1">
+                                  {c.observaciones_seguimiento || 'No hay actualizaciones de seguimiento por parte del asesor todavía.'}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                );
+              })
+            )}
           </table>
         </div>
       </div>
 
-      {/* MODAL SERVICIOS */}
+      {/* MODAL SERVICIOS (sin cambios) */}
       {isServiciosModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
           <div className="bg-white w-full max-w-2xl rounded-[3rem] p-10 shadow-2xl relative">
             <button onClick={() => setIsServiciosModalOpen(false)} className="absolute top-8 right-8 text-slate-300 hover:text-rose-500">
-              <svg xmlns="http://www.w3.org/2000/xl" className="h-9 w-9" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-9 w-9" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
             <h2 className="text-2xl font-black mb-8 uppercase italic text-slate-800">Servicios</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8 bg-slate-50 p-6 rounded-[2rem]">

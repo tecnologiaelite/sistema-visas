@@ -46,8 +46,10 @@ export default function AdminDashboard() {
   const [fechaFin, setFechaFin] = useState('')
   const [busqueda, setBusqueda] = useState('')
   const [mostrarSoloPendientes, setMostrarSoloPendientes] = useState(false)
-  // NUEVO: Filtro de falta de cita
   const [mostrarSoloFaltaCita, setMostrarSoloFaltaCita] = useState(false)
+  
+  // NUEVO: Estado para filtrar por asesor desde la gráfica
+  const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
 
   const supabase = createClient()
 
@@ -79,7 +81,6 @@ export default function AdminDashboard() {
     const rec = listaClientes.reduce((acc, curr) => acc + (curr.costo_total - curr.saldo_pendiente), 0)
     const pen = listaClientes.reduce((acc, curr) => acc + curr.saldo_pendiente, 0)
     
-    // NUEVO: Contar cuántos tienen falta de cita
     const faltaCitaCount = listaClientes.filter(c => {
       const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
       const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
@@ -132,11 +133,17 @@ export default function AdminDashboard() {
     XLSX.writeFile(libro, `Reporte_Visa_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
-  // NUEVO: Función helper para detectar si un cliente tiene falta de cita
   const tieneFaltaDeCita = (c: Cliente): boolean => {
     const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
     const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
     return esVisa && (!c.fecha_cas || !c.fecha_consulado)
+  }
+
+  // NUEVO: Handler para filtrar por asesor al hacer clic en la gráfica
+  const handleBarClick = (data: any) => {
+    if (data && data.name) {
+      setAsesorFiltro(asesorFiltro === data.name ? null : data.name)
+    }
   }
 
   const clientesFiltrados = clientes.filter(c => {
@@ -145,9 +152,13 @@ export default function AdminDashboard() {
       (c.usuarios?.nombre?.toLowerCase() || '').includes(busqueda.toLowerCase())
     const esPendiente = c.saldo_pendiente > 0
     const coincideFiltroPendiente = mostrarSoloPendientes ? esPendiente : true
-    // NUEVO: Filtro de falta de cita
     const coincideFaltaCita = mostrarSoloFaltaCita ? tieneFaltaDeCita(c) : true
-    return coincideBusqueda && coincideFiltroPendiente && coincideFaltaCita
+    
+    // NUEVO: Filtro por asesor seleccionado desde la gráfica
+    const nombreAsesor = c.usuarios?.nombre || 'Sin Asignar'
+    const coincideAsesor = asesorFiltro ? nombreAsesor === asesorFiltro : true
+    
+    return coincideBusqueda && coincideFiltroPendiente && coincideFaltaCita && coincideAsesor
   })
 
   const toggleExpansión = (id: string) => {
@@ -194,7 +205,6 @@ export default function AdminDashboard() {
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Caja</p>
           <p className="text-4xl font-black text-emerald-600 tracking-tighter">${totals.recaudado.toLocaleString()}</p>
         </div>
-        {/* TARJETA PENDIENTE CLICABLE */}
         <div 
           onClick={() => { setMostrarSoloPendientes(!mostrarSoloPendientes); if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false); }}
           className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloPendientes ? 'ring-2 ring-rose-500 bg-rose-50/50' : 'hover:bg-slate-50'}`}
@@ -207,7 +217,6 @@ export default function AdminDashboard() {
             </p>
           )}
         </div>
-        {/* NUEVA TARJETA: FALTA CITA */}
         <div 
           onClick={() => { setMostrarSoloFaltaCita(!mostrarSoloFaltaCita); if (mostrarSoloPendientes) setMostrarSoloPendientes(false); }}
           className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloFaltaCita ? 'ring-2 ring-amber-500 bg-amber-50/50' : 'hover:bg-slate-50'}`}
@@ -222,9 +231,26 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {/* GRÁFICA */}
+      {/* GRÁFICA - AHORA CON CLIC PARA FILTRAR */}
       <div className="bg-white p-10 rounded-[3rem] border border-slate-200 shadow-sm h-[400px] w-full min-w-0 flex flex-col">
-        <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter mb-6">Productividad por Asesor</h3>
+        <div className="flex justify-between items-start mb-6">
+          <div>
+            <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">Productividad por Asesor</h3>
+            <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-0.5">* Haz clic en una barra para filtrar los clientes del asesor</p>
+          </div>
+          {/* NUEVO: Botón para quitar filtro de asesor */}
+          {asesorFiltro && (
+            <button
+              onClick={() => setAsesorFiltro(null)}
+              className="bg-indigo-50 text-indigo-700 border border-indigo-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-100 transition flex items-center gap-2"
+            >
+              <span>Filtrando: {asesorFiltro}</span>
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
         <div className="flex-1 w-full min-w-0 relative">
           {mounted && stats.length > 0 ? (
             <ResponsiveContainer width="100%" height="95%">
@@ -233,8 +259,24 @@ export default function AdminDashboard() {
                 <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12, fontWeight: 'bold'}} dy={10} />
                 <YAxis axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12}} />
                 <Tooltip cursor={{fill: '#f8fafc'}} contentStyle={{borderRadius: '20px', border: 'none', boxShadow: '0 10px 15px rgba(0,0,0,0.05)', fontWeight: 'bold'}} />
-                <Bar dataKey="trámites" radius={[10, 10, 10, 10]} barSize={50}>
-                  {stats.map((_, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}
+                <Bar 
+                  dataKey="trámites" 
+                  radius={[10, 10, 10, 10]} 
+                  barSize={50}
+                  onClick={handleBarClick}
+                  style={{ cursor: 'pointer' }}
+                >
+                  {stats.map((entry, index) => {
+                    // NUEVO: Resaltar la barra seleccionada
+                    const isActive = !asesorFiltro || asesorFiltro === entry.name
+                    return (
+                      <Cell 
+                        key={`cell-${index}`} 
+                        fill={COLORS[index % COLORS.length]}
+                        opacity={isActive ? 1 : 0.3}
+                      />
+                    )
+                  })}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
@@ -252,6 +294,11 @@ export default function AdminDashboard() {
           <div>
             <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">
               Listado de Expedientes
+              {asesorFiltro && (
+                <span className="ml-3 inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider align-middle">
+                  Asesor: {asesorFiltro}
+                </span>
+              )}
               {mostrarSoloFaltaCita && (
                 <span className="ml-3 inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider align-middle">
                   ⚠️ Solo falta cita
@@ -306,7 +353,6 @@ export default function AdminDashboard() {
                           <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase inline-block w-fit ${c.saldo_pendiente === 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
                             {c.saldo_pendiente === 0 ? 'Liquidado' : 'Pendiente'}
                           </span>
-                          {/* NUEVO: Badge de falta de cita */}
                           {faltaCita && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 w-fit animate-pulse">
                               <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
@@ -387,7 +433,7 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* MODAL SERVICIOS (sin cambios) */}
+      {/* MODAL SERVICIOS */}
       {isServiciosModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
           <div className="bg-white w-full max-w-2xl rounded-[3rem] p-10 shadow-2xl relative">

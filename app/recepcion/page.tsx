@@ -13,6 +13,37 @@ interface RecepcionPageProps {
   searchParams: Promise<{ q?: string; start?: string; end?: string; falta_cita?: string }>;
 }
 
+// Función helper para detectar si un cliente tiene falta de cita
+function tieneFaltaDeCita(c: any): boolean {
+  // Primero verificar en cliente_servicios (nueva estructura)
+  const serviciosDelCliente = c.cliente_servicios || [];
+  
+  if (serviciosDelCliente.length > 0) {
+    const serviciosConVisa = serviciosDelCliente.filter((s: any) => {
+      const nombreServicio = s.servicios_config?.nombre?.toLowerCase() || '';
+      return nombreServicio.includes('visa') || 
+             nombreServicio.includes('primera vez') || 
+             nombreServicio.includes('renovación') ||
+             nombreServicio.includes('renovacion');
+    });
+    
+    // Si hay servicios de visa, verificar que tengan las fechas
+    if (serviciosConVisa.length > 0) {
+      return serviciosConVisa.some((s: any) => !s.fecha_cas || !s.fecha_consulado);
+    }
+  }
+  
+  // Fallback: verificar en el cliente mismo (estructura antigua)
+  const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase();
+  const esVisa = nombreServicio.includes('visa') || 
+                 nombreServicio.includes('primera vez') || 
+                 nombreServicio.includes('renovación') ||
+                 nombreServicio.includes('renovacion') ||
+                 nombreServicio === '';
+  
+  return esVisa && (!c.fecha_cas || !c.fecha_consulado);
+}
+
 export default async function RecepcionPage({ searchParams }: RecepcionPageProps) {
   const sParams = await searchParams;
   const searchTerm = sParams.q || '';
@@ -35,12 +66,8 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
   // 2. Consulta de la Tabla
   let query = supabase
-  .from('clientes')
-  .select(`
-    id, nombre, telefono, correo, edad, sexo, agente_id, costo_total, total_pagado, fecha_registro, notas, estado_visa, 
-    usuarios!clientes_agente_id_fkey(nombre), 
-    cliente_servicios(servicio_id, fecha_cas, fecha_consulado, servicios_config(id, nombre))
-  `);
+    .from('clientes')
+    .select(`id, nombre, telefono, correo, edad, sexo, agente_id, costo_total, total_pagado, fecha_registro, fecha_cas, fecha_consulado, notas, estado_visa, usuarios!clientes_agente_id_fkey(nombre), servicios_config(nombre), cliente_servicios(servicio_id, fecha_cas, fecha_consulado, servicios_config(id, nombre))`);
 
   if (searchTerm) {
     query = query.or(`nombre.ilike.%${searchTerm}%,telefono.ilike.%${searchTerm}%`);
@@ -54,7 +81,12 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
   const { data: clientes } = await query.order('fecha_registro', { ascending: false });
 
-  // 3. Server Action intermedia para pasar al componente de caja
+  // 3. Filtrar clientes si el filtro de falta de cita está activo
+  const clientesFiltrados = filtroFaltaCita 
+    ? clientes?.filter(c => tieneFaltaDeCita(c))
+    : clientes;
+
+  // 4. Server Action intermedia para pasar al componente de caja
   async function manejarAbonoForm(formData: FormData) {
     'use server'
     const clienteId = formData.get('cliente_id') as string;
@@ -64,7 +96,7 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
     }
   }
 
-  // 4. Server Action intermedia para ELIMINAR cliente
+  // 5. Server Action intermedia para ELIMINAR cliente
   async function manejarEliminarForm(formData: FormData) {
     'use server'
     const clienteId = formData.get('cliente_id') as string;
@@ -90,7 +122,7 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
       {/* FILTROS DE BÚSQUEDA MEDIANTE GET FORM */}
       <form method="GET" className="grid grid-cols-1 md:grid-cols-12 gap-4 bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm items-end">
-        <div className="md:col-span-5 flex flex-col gap-1.5">
+        <div className="md:col-span-4 flex flex-col gap-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Buscar Expediente</label>
           <input 
             name="q"
@@ -100,22 +132,39 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
             className="w-full px-5 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
           />
         </div>
-        <div className="md:col-span-3 flex flex-col gap-1.5">
+        <div className="md:col-span-2 flex flex-col gap-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Fecha Inicio</label>
           <input name="start" type="date" defaultValue={fechaInicio} className="w-full text-xs font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-slate-900 focus:bg-white transition-all" />
         </div>
-        <div className="md:col-span-3 flex flex-col gap-1.5">
+        <div className="md:col-span-2 flex flex-col gap-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Fecha Fin</label>
           <input name="end" type="date" defaultValue={fechaFin} className="w-full text-xs font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-slate-900 focus:bg-white transition-all" />
         </div>
         {/* NUEVO: Checkbox de falta cita */}
-        <FiltroFaltaCita />
+        <div className="md:col-span-3 flex items-end">
+          <FiltroFaltaCita />
+        </div>
         <div className="md:col-span-1">
           <button type="submit" className="w-full bg-slate-900 text-white p-3.5 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-indigo-600 transition shadow">
             Filtrar
           </button>
         </div>
       </form>
+
+      {/* INDICADOR DE FILTRO ACTIVO */}
+      {filtroFaltaCita && (
+        <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-xl flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <svg className="h-5 w-5 text-amber-600" fill="currentColor" viewBox="0 0 20 20">
+              <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+            </svg>
+            <div>
+              <p className="text-sm font-black text-amber-900 uppercase">Mostrando solo expedientes con falta de cita</p>
+              <p className="text-[10px] font-bold text-amber-700 mt-0.5">{clientesFiltrados?.length || 0} expediente(s) encontrado(s)</p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* TABLA PRINCIPAL */}
       <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
@@ -131,8 +180,8 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {clientes && clientes.length > 0 ? (
-                clientes.map((item) => {
+              {clientesFiltrados && clientesFiltrados.length > 0 ? (
+                clientesFiltrados.map((item) => {
                   const c = item as any;
                   const costo = c.costo_total || 0;
                   const pagado = c.total_pagado || 0;
@@ -140,31 +189,21 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                   const esCompleto = saldoRestante <= 0;
                   const nombreAsesor = Array.isArray(c.usuarios) ? c.usuarios[0]?.nombre : c.usuarios?.nombre;
                   const nombreServicio = Array.isArray(c.servicios_config) ? c.servicios_config[0]?.nombre : c.servicios_config?.nombre;
-                  // Detectar si falta cita en servicios de visa
-const serviciosDelCliente = c.cliente_servicios || [];
-const serviciosConVisa = serviciosDelCliente.filter((s: any) => {
-  const nombreServicio = s.servicios_config?.nombre?.toLowerCase() || '';
-  return nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación');
-});
-
-const tieneFaltaDeCita = serviciosConVisa.some((s: any) => !s.fecha_cas || !s.fecha_consulado);
-
-// Si el filtro está activo y este cliente NO tiene falta de cita, no lo renderizamos
-if (filtroFaltaCita && !tieneFaltaDeCita) {
-  return null;
-}
-//const tieneFaltaDeCita = serviciosConVisa.some((s: any) => {
-  //return !s.fecha_cas || !s.fecha_consulad//});
-
-const primeraVisa = serviciosDelCliente.find((s: any) => {
-  const nombre = s.servicios_config?.nombre?.toLowerCase() || '';
-  return nombre.includes('primera vez') || nombre.includes('visa americana');
-});
-
-const renovacion = serviciosDelCliente.find((s: any) => {
-  const nombre = s.servicios_config?.nombre?.toLowerCase() || '';
-  return nombre.includes('renovación') || nombre.includes('renovacion');
-});
+                  
+                  // Detectar si falta cita
+                  const faltaCita = tieneFaltaDeCita(c);
+                  
+                  // Detectar servicios específicos para mostrar indicadores
+                  const serviciosDelCliente = c.cliente_servicios || [];
+                  const primeraVisa = serviciosDelCliente.find((s: any) => {
+                    const nombre = s.servicios_config?.nombre?.toLowerCase() || '';
+                    return nombre.includes('primera vez') || nombre.includes('visa americana');
+                  });
+                  const renovacion = serviciosDelCliente.find((s: any) => {
+                    const nombre = s.servicios_config?.nombre?.toLowerCase() || '';
+                    return nombre.includes('renovación') || nombre.includes('renovacion');
+                  });
+                  
                   return (
                     <tr key={c.id} className="hover:bg-slate-50/50 transition-colors">
                       {/* CLIENTE */}
@@ -185,30 +224,30 @@ const renovacion = serviciosDelCliente.find((s: any) => {
                       </td>
 
                       {/* SERVICIO */}
-<td className="px-6 py-5">
-  <div className="flex flex-col gap-1">
-    <span className="font-bold text-slate-700 text-xs uppercase">{nombreServicio || 'VISA'}</span>
-    <span className="text-[10px] text-indigo-500 font-bold">Asesor: {nombreAsesor || 'Sin Asignar'}</span>
-    
-    {/* INDICADOR DE FALTA DE CITA */}
-    {tieneFaltaDeCita && (
-      <div className="flex items-center gap-1 mt-1">
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 animate-pulse">
-          <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
-            <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-          </svg>
-          FALTA CITA
-        </span>
-        {primeraVisa && !primeraVisa.fecha_cas && (
-          <span className="text-[8px] text-amber-600 font-bold">CAS</span>
-        )}
-        {renovacion && !renovacion.fecha_consulado && (
-          <span className="text-[8px] text-amber-600 font-bold">CONSULADO</span>
-        )}
-      </div>
-    )}
-  </div>
-</td>
+                      <td className="px-6 py-5">
+                        <div className="flex flex-col gap-1">
+                          <span className="font-bold text-slate-700 text-xs uppercase">{nombreServicio || 'VISA'}</span>
+                          <span className="text-[10px] text-indigo-500 font-bold">Asesor: {nombreAsesor || 'Sin Asignar'}</span>
+                          
+                          {/* INDICADOR DE FALTA DE CITA */}
+                          {faltaCita && (
+                            <div className="flex items-center gap-1 mt-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 animate-pulse">
+                                <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
+                                  <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                                </svg>
+                                FALTA CITA
+                              </span>
+                              {primeraVisa && !primeraVisa.fecha_cas && (
+                                <span className="text-[8px] text-amber-600 font-bold">CAS</span>
+                              )}
+                              {renovacion && !renovacion.fecha_consulado && (
+                                <span className="text-[8px] text-amber-600 font-bold">CONSULADO</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </td>
 
                       {/* ESTADO PAGO */}
                       <td className="px-6 py-5 text-center">
@@ -259,7 +298,7 @@ const renovacion = serviciosDelCliente.find((s: any) => {
               ) : (
                 <tr>
                   <td colSpan={5} className="text-center py-12 text-slate-400 font-bold text-xs uppercase tracking-widest">
-                    No se encontraron expedientes.
+                    {filtroFaltaCita ? 'No hay expedientes con falta de cita' : 'No se encontraron expedientes.'}
                   </td>
                 </tr>
               )}

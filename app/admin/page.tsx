@@ -47,8 +47,10 @@ export default function AdminDashboard() {
   const [busqueda, setBusqueda] = useState('')
   const [mostrarSoloPendientes, setMostrarSoloPendientes] = useState(false)
   const [mostrarSoloFaltaCita, setMostrarSoloFaltaCita] = useState(false)
-  // NUEVO: Filtro para mostrar solo clientes con pago (saldo = 0)
   const [mostrarSoloConPago, setMostrarSoloConPago] = useState(false)
+  
+  // NUEVO: Filtro por asesor desde la gráfica
+  const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
 
   const supabase = createClient()
 
@@ -138,6 +140,13 @@ export default function AdminDashboard() {
     return esVisa && (!c.fecha_cas || !c.fecha_consulado)
   }
 
+  // NUEVO: Handler para filtrar por asesor al hacer clic en la gráfica
+  const handleBarClick = (data: any) => {
+    if (data && data.name) {
+      setAsesorFiltro(asesorFiltro === data.name ? null : data.name)
+    }
+  }
+
   const clientesFiltrados = clientes.filter(c => {
     const coincideBusqueda =
       c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
@@ -147,7 +156,12 @@ export default function AdminDashboard() {
     const coincideFiltroPendiente = mostrarSoloPendientes ? esPendiente : true
     const coincideFiltroConPago = mostrarSoloConPago ? tienePago : true
     const coincideFaltaCita = mostrarSoloFaltaCita ? tieneFaltaDeCita(c) : true
-    return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita
+    
+    // NUEVO: Filtro por asesor seleccionado desde la gráfica
+    const nombreAsesor = c.usuarios?.nombre || 'Sin Asignar'
+    const coincideAsesor = asesorFiltro ? nombreAsesor === asesorFiltro : true
+    
+    return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor
   })
 
   const toggleExpansión = (id: string) => {
@@ -193,12 +207,13 @@ export default function AdminDashboard() {
             setMostrarSoloConPago(false);
             setMostrarSoloPendientes(false);
             setMostrarSoloFaltaCita(false);
+            setAsesorFiltro(null);
           }}
-          className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita ? 'ring-2 ring-indigo-500 bg-indigo-50/50' : 'hover:bg-slate-50'}`}
+          className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro ? 'ring-2 ring-indigo-500 bg-indigo-50/50' : 'hover:bg-slate-50'}`}
         >
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Expedientes</p>
           <p className="text-4xl font-black text-slate-900 tracking-tighter">{totals.clientes}</p>
-          {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && (
+          {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && (
             <p className="text-[9px] font-black text-indigo-600 mt-2 uppercase tracking-wider">
               * Todos los registros
             </p>
@@ -211,6 +226,7 @@ export default function AdminDashboard() {
             setMostrarSoloConPago(!mostrarSoloConPago);
             if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
             if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
+            if (asesorFiltro) setAsesorFiltro(null);
           }}
           className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloConPago ? 'ring-2 ring-emerald-500 bg-emerald-50/50' : 'hover:bg-slate-50'}`}
         >
@@ -229,6 +245,7 @@ export default function AdminDashboard() {
             setMostrarSoloPendientes(!mostrarSoloPendientes);
             if (mostrarSoloConPago) setMostrarSoloConPago(false);
             if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
+            if (asesorFiltro) setAsesorFiltro(null);
           }}
           className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloPendientes ? 'ring-2 ring-rose-500 bg-rose-50/50' : 'hover:bg-slate-50'}`}
         >
@@ -247,6 +264,7 @@ export default function AdminDashboard() {
             setMostrarSoloFaltaCita(!mostrarSoloFaltaCita);
             if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
             if (mostrarSoloConPago) setMostrarSoloConPago(false);
+            if (asesorFiltro) setAsesorFiltro(null);
           }}
           className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloFaltaCita ? 'ring-2 ring-amber-500 bg-amber-50/50' : 'hover:bg-slate-50'}`}
         >
@@ -260,9 +278,26 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {/* GRÁFICA */}
+      {/* GRÁFICA - AHORA CON CLIC PARA FILTRAR */}
       <div className="bg-white p-10 rounded-[3rem] border border-slate-200 shadow-sm h-[400px] w-full min-w-0 flex flex-col">
-        <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter mb-6">Productividad por Asesor</h3>
+        <div className="flex justify-between items-start mb-6">
+          <div>
+            <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">Productividad por Asesor</h3>
+            <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-0.5">* Haz clic en una barra para filtrar los clientes del asesor</p>
+          </div>
+          {/* NUEVO: Botón para quitar filtro de asesor */}
+          {asesorFiltro && (
+            <button
+              onClick={() => setAsesorFiltro(null)}
+              className="bg-indigo-50 text-indigo-700 border border-indigo-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-100 transition flex items-center gap-2"
+            >
+              <span>Filtrando: {asesorFiltro}</span>
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
         <div className="flex-1 w-full min-w-0 relative">
           {mounted && stats.length > 0 ? (
             <ResponsiveContainer width="100%" height="95%">
@@ -271,8 +306,24 @@ export default function AdminDashboard() {
                 <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12, fontWeight: 'bold'}} dy={10} />
                 <YAxis axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12}} />
                 <Tooltip cursor={{fill: '#f8fafc'}} contentStyle={{borderRadius: '20px', border: 'none', boxShadow: '0 10px 15px rgba(0,0,0,0.05)', fontWeight: 'bold'}} />
-                <Bar dataKey="trámites" radius={[10, 10, 10, 10]} barSize={50}>
-                  {stats.map((_, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}
+                <Bar 
+                  dataKey="trámites" 
+                  radius={[10, 10, 10, 10]} 
+                  barSize={50}
+                  onClick={handleBarClick}
+                  style={{ cursor: 'pointer' }}
+                >
+                  {stats.map((entry, index) => {
+                    // NUEVO: Resaltar la barra seleccionada
+                    const isActive = !asesorFiltro || asesorFiltro === entry.name
+                    return (
+                      <Cell 
+                        key={`cell-${index}`} 
+                        fill={COLORS[index % COLORS.length]}
+                        opacity={isActive ? 1 : 0.3}
+                      />
+                    )
+                  })}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
@@ -290,6 +341,11 @@ export default function AdminDashboard() {
           <div>
             <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">
               Listado de Expedientes
+              {asesorFiltro && (
+                <span className="ml-3 inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider align-middle">
+                  Asesor: {asesorFiltro}
+                </span>
+              )}
               {mostrarSoloConPago && (
                 <span className="ml-3 inline-block bg-emerald-100 text-emerald-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider align-middle">
                   ✓ Solo pagados

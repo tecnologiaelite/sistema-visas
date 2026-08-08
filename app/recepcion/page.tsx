@@ -7,36 +7,31 @@ import ModalAltaRecepcion from '@/components/ModalAltaRecepcion';
 import ModalAltaCliente from '@/components/ModalAltaCliente';
 import AccionesCaja from '@/components/AccionesCaja';
 import BotonEliminarCliente from '@/components/BotonEliminarCliente';
-import FiltroFaltaCita from '@/components/FiltroFaltaCita';
 
 interface RecepcionPageProps {
   searchParams: Promise<{ q?: string; start?: string; end?: string; falta_cita?: string }>;
 }
 
-// Función helper para detectar si un cliente tiene falta de cita
 function tieneFaltaDeCita(c: any): boolean {
-  // Primero verificar en cliente_servicios (nueva estructura)
   const serviciosDelCliente = c.cliente_servicios || [];
   
   if (serviciosDelCliente.length > 0) {
     const serviciosConVisa = serviciosDelCliente.filter((s: any) => {
       const nombreServicio = s.servicios_config?.nombre?.toLowerCase() || '';
-      return nombreServicio.includes('visa') || 
-             nombreServicio.includes('primera vez') || 
+      return nombreServicio.includes('visa') ||
+             nombreServicio.includes('primera vez') ||
              nombreServicio.includes('renovación') ||
              nombreServicio.includes('renovacion');
     });
     
-    // Si hay servicios de visa, verificar que tengan las fechas
     if (serviciosConVisa.length > 0) {
       return serviciosConVisa.some((s: any) => !s.fecha_cas || !s.fecha_consulado);
     }
   }
   
-  // Fallback: verificar en el cliente mismo (estructura antigua)
   const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase();
-  const esVisa = nombreServicio.includes('visa') || 
-                 nombreServicio.includes('primera vez') || 
+  const esVisa = nombreServicio.includes('visa') ||
+                 nombreServicio.includes('primera vez') ||
                  nombreServicio.includes('renovación') ||
                  nombreServicio.includes('renovacion') ||
                  nombreServicio === '';
@@ -58,13 +53,11 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
   const supabase = await createClient();
 
-  // 1. Catálogos dinámicos
   const { data: dataServicios } = await supabase.from('servicios_config').select('id, nombre').order('nombre');
   const { data: dataAsesores } = await supabase.from('usuarios').select('id, nombre').eq('rol', 'asesor').order('nombre');
   const servicios = (dataServicios || []) as { id: number; nombre: string }[];
   const asesores = (dataAsesores || []) as { id: string; nombre: string }[];
 
-  // 2. Consulta de la Tabla
   let query = supabase
     .from('clientes')
     .select(`id, nombre, telefono, correo, edad, sexo, agente_id, costo_total, total_pagado, fecha_registro, fecha_cas, fecha_consulado, notas, estado_visa, usuarios!clientes_agente_id_fkey(nombre), servicios_config(nombre), cliente_servicios(servicio_id, fecha_cas, fecha_consulado, servicios_config(id, nombre))`);
@@ -81,12 +74,10 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
   const { data: clientes } = await query.order('fecha_registro', { ascending: false });
 
-  // 3. Filtrar clientes si el filtro de falta de cita está activo
   const clientesFiltrados = filtroFaltaCita 
     ? clientes?.filter(c => tieneFaltaDeCita(c))
     : clientes;
 
-  // 4. Server Action intermedia para pasar al componente de caja
   async function manejarAbonoForm(formData: FormData) {
     'use server'
     const clienteId = formData.get('cliente_id') as string;
@@ -96,7 +87,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
     }
   }
 
-  // 5. Server Action intermedia para ELIMINAR cliente
   async function manejarEliminarForm(formData: FormData) {
     'use server'
     const clienteId = formData.get('cliente_id') as string;
@@ -107,7 +97,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6 pb-20">
-      {/* HEADER */}
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-3xl font-black text-slate-900 tracking-tighter uppercase italic">Módulo de Recepción</h1>
@@ -120,29 +109,48 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
         />
       </header>
 
-      {/* FILTROS DE BÚSQUEDA MEDIANTE GET FORM */}
+      {/* FILTROS DE BÚSQUEDA - FORMULARIO CORREGIDO */}
       <form method="GET" className="grid grid-cols-1 md:grid-cols-12 gap-4 bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm items-end">
         <div className="md:col-span-4 flex flex-col gap-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Buscar Expediente</label>
           <input 
             name="q"
             type="text" 
-            placeholder="Buscar por nombre o celular y presiona Enter..." 
+            placeholder="Buscar por nombre o celular..." 
             defaultValue={searchTerm}
             className="w-full px-5 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
           />
         </div>
         <div className="md:col-span-2 flex flex-col gap-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Fecha Inicio</label>
-          <input name="start" type="date" defaultValue={fechaInicio} className="w-full text-xs font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-slate-900 focus:bg-white transition-all" />
+          <input 
+            name="start" 
+            type="date" 
+            defaultValue={fechaInicio} 
+            className="w-full text-xs font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-slate-900 focus:bg-white transition-all" 
+          />
         </div>
         <div className="md:col-span-2 flex flex-col gap-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Fecha Fin</label>
-          <input name="end" type="date" defaultValue={fechaFin} className="w-full text-xs font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-slate-900 focus:bg-white transition-all" />
+          <input 
+            name="end" 
+            type="date" 
+            defaultValue={fechaFin} 
+            className="w-full text-xs font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-slate-900 focus:bg-white transition-all" 
+          />
         </div>
-        {/* NUEVO: Checkbox de falta cita */}
-        <div className="md:col-span-3 flex items-end">
-          <FiltroFaltaCita />
+        <div className="md:col-span-3 flex flex-col gap-1.5">
+          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtros</label>
+          <label className="flex items-center gap-2 p-3 bg-amber-50 border-2 border-amber-200 rounded-xl cursor-pointer hover:bg-amber-100 transition">
+            <input 
+              type="checkbox" 
+              name="falta_cita"
+              defaultChecked={filtroFaltaCita}
+              value="true"
+              className="w-4 h-4 text-amber-600 rounded focus:ring-amber-500"
+            />
+            <span className="text-xs font-black text-amber-800 uppercase">Falta Cita</span>
+          </label>
         </div>
         <div className="md:col-span-1">
           <button type="submit" className="w-full bg-slate-900 text-white p-3.5 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-indigo-600 transition shadow">
@@ -151,7 +159,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
         </div>
       </form>
 
-      {/* INDICADOR DE FILTRO ACTIVO */}
       {filtroFaltaCita && (
         <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-xl flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -163,10 +170,12 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
               <p className="text-[10px] font-bold text-amber-700 mt-0.5">{clientesFiltrados?.length || 0} expediente(s) encontrado(s)</p>
             </div>
           </div>
+          <a href="/recepcion" className="bg-amber-600 text-white px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-amber-700 transition">
+            Quitar filtro
+          </a>
         </div>
       )}
 
-      {/* TABLA PRINCIPAL */}
       <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left table-fixed min-w-[950px]">
@@ -189,11 +198,8 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                   const esCompleto = saldoRestante <= 0;
                   const nombreAsesor = Array.isArray(c.usuarios) ? c.usuarios[0]?.nombre : c.usuarios?.nombre;
                   const nombreServicio = Array.isArray(c.servicios_config) ? c.servicios_config[0]?.nombre : c.servicios_config?.nombre;
-                  
-                  // Detectar si falta cita
                   const faltaCita = tieneFaltaDeCita(c);
                   
-                  // Detectar servicios específicos para mostrar indicadores
                   const serviciosDelCliente = c.cliente_servicios || [];
                   const primeraVisa = serviciosDelCliente.find((s: any) => {
                     const nombre = s.servicios_config?.nombre?.toLowerCase() || '';
@@ -206,12 +212,10 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                   
                   return (
                     <tr key={c.id} className="hover:bg-slate-50/50 transition-colors">
-                      {/* CLIENTE */}
                       <td className="px-6 py-5">
                         <div className="flex flex-col">
                           <div className="flex items-center gap-2">
                             <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
-                            {/* Botón de Editar - PASANDO TODAS LAS PROPS */}
                             <ModalAltaCliente 
                               cliente={c} 
                               servicios={servicios} 
@@ -223,13 +227,11 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                         </div>
                       </td>
 
-                      {/* SERVICIO */}
                       <td className="px-6 py-5">
                         <div className="flex flex-col gap-1">
                           <span className="font-bold text-slate-700 text-xs uppercase">{nombreServicio || 'VISA'}</span>
                           <span className="text-[10px] text-indigo-500 font-bold">Asesor: {nombreAsesor || 'Sin Asignar'}</span>
                           
-                          {/* INDICADOR DE FALTA DE CITA */}
                           {faltaCita && (
                             <div className="flex items-center gap-1 mt-1">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 animate-pulse">
@@ -249,7 +251,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                         </div>
                       </td>
 
-                      {/* ESTADO PAGO */}
                       <td className="px-6 py-5 text-center">
                         {esCompleto ? (
                           <span className="inline-block px-3 py-1 bg-emerald-50 text-emerald-700 font-black text-[9px] uppercase tracking-wider rounded-full border border-emerald-200">
@@ -262,7 +263,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                         )}
                       </td>
 
-                      {/* MONTOS */}
                       <td className="px-6 py-5 text-right font-bold text-xs text-slate-600">
                         <div className="flex flex-col justify-end">
                           <div>Total: <span className="text-slate-900 font-black">${costo.toLocaleString()}</span></div>
@@ -273,7 +273,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                         </div>
                       </td>
 
-                      {/* ACCIONES DE CAJA CLIENTE */}
                       <td className="px-6 py-5 text-center">
                         <div className="flex items-center justify-center gap-2">
                           <AccionesCaja 
@@ -284,7 +283,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                             esCompleto={esCompleto}
                             manejarAbonoAction={manejarAbonoForm}
                           />
-                          {/* BOTÓN ELIMINAR - Ahora usa el Client Component */}
                           <BotonEliminarCliente 
                             clienteId={c.id}
                             clienteNombre={c.nombre}

@@ -6,12 +6,10 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import * as XLSX from 'xlsx'
 import Link from 'next/link'
 
-// --- INTERFACES ---
 interface Cliente {
   id: string;
   nombre: string;
   telefono: string;
-  tipo_servicio_id: number | null; // [NUEVO] Agregado para poder filtrar por ID
   costo_total: number;
   total_pagado: number;
   saldo_pendiente: number;
@@ -24,13 +22,11 @@ interface Cliente {
   servicios_config?: { nombre: string } | null;
   usuarios?: { nombre: string } | null;
 }
-
 interface Servicio {
   id: number;
   nombre: string;
   precio_base: number;
 }
-
 interface EstructuraStats {
   name: string;
   trámites: number;
@@ -53,7 +49,6 @@ export default function AdminDashboard() {
   const [mostrarSoloFaltaCita, setMostrarSoloFaltaCita] = useState(false)
   const [mostrarSoloConPago, setMostrarSoloConPago] = useState(false)
   const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
-  const [servicioFiltro, setServicioFiltro] = useState<number | null>(null) // [NUEVO] Estado para el filtro de servicio
 
   const supabase = createClient()
 
@@ -64,55 +59,36 @@ export default function AdminDashboard() {
   }, [fechaInicio, fechaFin])
 
   async function fetchData() {
-    let allData: any[] = []
-    let page = 0
-    const pageSize = 1000
-    let hasMore = true
-    
-    while (hasMore) {
-      let query = supabase
-        .from('clientes')
-        // [MODIFICADO] Agregamos tipo_servicio_id a la consulta
-        .select(`id, nombre, telefono, tipo_servicio_id, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
-        .range(page * pageSize, (page + 1) * pageSize - 1)
-      
-      if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
-      if (fechaFin) query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
-      query = query.order('fecha_registro', { ascending: false })
-      
-      const { data, error } = await query
-      if (error) {
-        console.error("Error al traer clientes filtrados:", error)
-        break
-      }
-      if (data && data.length > 0) {
-        allData = [...allData, ...data]
-        if (data.length < pageSize) {
-          hasMore = false
-        } else {
-          page++
-        }
-      } else {
-        hasMore = false
-      }
+    let query = supabase
+      .from('clientes')
+      .select(`id, nombre, telefono, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
+
+    if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
+    if (fechaFin) query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
+    query = query.order('fecha_registro', { ascending: false })
+
+    const { data, error } = await query
+    if (error) {
+      console.error("Error al traer clientes filtrados:", error)
+      return
     }
-    
-    const listaClientes = allData as unknown as Cliente[]
-    
-    const rec = listaClientes.reduce((acc, curr: any) => acc + (Number(curr.total_pagado) || 0), 0)
-    const pen = listaClientes.reduce((acc, curr: any) => acc + (Number(curr.saldo_pendiente) || 0), 0)
-    
+    if (!data) return
+
+    const listaClientes = data as unknown as Cliente[]
     setClientes(listaClientes)
+
+    const rec = listaClientes.reduce((acc, curr) => acc + (Number(curr.total_pagado) || 0), 0)
+    const pen = listaClientes.reduce((acc, curr) => acc + (Number(curr.saldo_pendiente) || 0), 0)
     
     const faltaCitaCount = listaClientes.filter(c => {
       const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
       const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
       return esVisa && (!c.fecha_cas || !c.fecha_consulado)
     }).length
-    
+
     setTotals({ clientes: listaClientes.length, recaudado: rec, pendiente: pen, faltaCita: faltaCitaCount })
-    
-    const agrupado = listaClientes.reduce((acc: Record<string, EstructuraStats>, curr: any) => {
+
+    const agrupado = listaClientes.reduce((acc: Record<string, EstructuraStats>, curr: Cliente) => {
       const nombre = curr.usuarios?.nombre || 'Sin Asignar'
       if (!acc[nombre]) acc[nombre] = { name: nombre, trámites: 0, recaudado: 0 }
       acc[nombre].trámites += 1
@@ -172,21 +148,15 @@ export default function AdminDashboard() {
     const coincideBusqueda =
       c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
       (c.usuarios?.nombre?.toLowerCase() || '').includes(busqueda.toLowerCase())
-    
     const esPendiente = Number(c.saldo_pendiente) > 0
     const montoPagadoReal = Number(c.total_pagado) || 0
     const tienePago = montoPagadoReal > 0
-    
     const coincideFiltroPendiente = mostrarSoloPendientes ? esPendiente : true
     const coincideFiltroConPago = mostrarSoloConPago ? tienePago : true
     const coincideFaltaCita = mostrarSoloFaltaCita ? tieneFaltaDeCita(c) : true
     const nombreAsesor = c.usuarios?.nombre || 'Sin Asignar'
     const coincideAsesor = asesorFiltro ? nombreAsesor === asesorFiltro : true
-    
-    // [NUEVO] Lógica para filtrar por tipo de servicio
-    const coincideServicio = servicioFiltro ? c.tipo_servicio_id === servicioFiltro : true 
-    
-    return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio
+    return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor
   })
 
   const toggleExpansión = (id: string) => {
@@ -197,7 +167,6 @@ export default function AdminDashboard() {
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8 pb-20">
-      {/* HEADER */}
       <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
         <div>
           <h1 className="text-4xl font-black text-slate-900 tracking-tighter uppercase italic">Trámites Visa Tijuana</h1>
@@ -216,7 +185,6 @@ export default function AdminDashboard() {
         </div>
       </header>
 
-      {/* KPIS */}
       <section className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <div className="bg-white p-6 rounded-[2rem] border-2 border-slate-100 flex flex-col gap-2 shadow-sm justify-center">
           <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
@@ -228,13 +196,13 @@ export default function AdminDashboard() {
         <div 
           onClick={() => {
             setMostrarSoloConPago(false); setMostrarSoloPendientes(false); setMostrarSoloFaltaCita(false); 
-            setAsesorFiltro(null); setServicioFiltro(null); // [MODIFICADO] Resetear filtro de servicio
+            setAsesorFiltro(null);
           }}
-          className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro ? 'ring-2 ring-indigo-500 bg-indigo-50/50' : 'hover:bg-slate-50'}`}
+          className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro ? 'ring-2 ring-indigo-500 bg-indigo-50/50' : 'hover:bg-slate-50'}`}
         >
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Expedientes</p>
           <p className="text-4xl font-black text-slate-900 tracking-tighter">{totals.clientes}</p>
-          {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && (
+          {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && (
             <p className="text-[9px] font-black text-indigo-600 mt-2 uppercase tracking-wider">* Todos los registros</p>
           )}
         </div>
@@ -244,7 +212,6 @@ export default function AdminDashboard() {
             if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
             if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
             if (asesorFiltro) setAsesorFiltro(null);
-            if (servicioFiltro) setServicioFiltro(null); // [MODIFICADO]
           }}
           className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloConPago ? 'ring-2 ring-emerald-500 bg-emerald-50/50' : 'hover:bg-slate-50'}`}
         >
@@ -260,7 +227,6 @@ export default function AdminDashboard() {
             if (mostrarSoloConPago) setMostrarSoloConPago(false);
             if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
             if (asesorFiltro) setAsesorFiltro(null);
-            if (servicioFiltro) setServicioFiltro(null); // [MODIFICADO]
           }}
           className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloPendientes ? 'ring-2 ring-rose-500 bg-rose-50/50' : 'hover:bg-slate-50'}`}
         >
@@ -276,7 +242,6 @@ export default function AdminDashboard() {
             if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
             if (mostrarSoloConPago) setMostrarSoloConPago(false);
             if (asesorFiltro) setAsesorFiltro(null);
-            if (servicioFiltro) setServicioFiltro(null); // [MODIFICADO]
           }}
           className={`bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm cursor-pointer transition-all ${mostrarSoloFaltaCita ? 'ring-2 ring-amber-500 bg-amber-50/50' : 'hover:bg-slate-50'}`}
         >
@@ -288,7 +253,6 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {/* GRÁFICA */}
       <div className="bg-white p-10 rounded-[3rem] border border-slate-200 shadow-sm h-[400px] w-full min-w-0 flex flex-col">
         <div className="flex justify-between items-start mb-6">
           <div>
@@ -326,7 +290,6 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* TABLA DE CLIENTES */}
       <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-8 border-b flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-50/30">
           <div>
@@ -336,48 +299,24 @@ export default function AdminDashboard() {
               {mostrarSoloConPago && <span className="inline-block bg-emerald-100 text-emerald-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">✓ Con pagos</span>}
               {mostrarSoloPendientes && <span className="inline-block bg-rose-100 text-rose-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Solo pendientes</span>}
               {mostrarSoloFaltaCita && <span className="inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">⚠️ Falta cita</span>}
-              
-              {/* [NUEVO] Badge para el filtro de servicio */}
-              {servicioFiltro && (
-                <span className="inline-block bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                  Servicio: {servicios.find(s => s.id === servicioFiltro)?.nombre || 'Desconocido'}
-                </span>
-              )}
             </h3>
             <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-1">* Haz clic en la fila de un cliente para ver su expediente completo</p>
           </div>
-          
-          {/* [MODIFICADO] Contenedor de búsqueda y filtro de servicio */}
-          <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-            {/* [NUEVO] Dropdown de Servicios */}
-            <select
-              value={servicioFiltro || ''}
-              onChange={(e) => setServicioFiltro(e.target.value ? Number(e.target.value) : null)}
-              className="px-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-purple-500 transition-all w-full sm:w-auto"
-            >
-              <option value="">Todos los servicios</option>
-              {servicios.map(s => (
-                <option key={s.id} value={s.id}>{s.nombre}</option>
-              ))}
-            </select>
-
-            <input 
-              type="text" placeholder="Buscar cliente o asesor..." 
-              value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
-              className="w-full sm:w-72 px-5 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
-            />
-          </div>
+          <input 
+            type="text" placeholder="Buscar cliente o asesor..." 
+            value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
+            className="w-full sm:w-72 px-5 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
+          />
         </div>
-
         <div className="overflow-x-auto">
-          <table className="w-full text-left table-fixed min-w-[800px]">
+          <table className="w-full text-left table-fixed min-w-[900px]">
             <thead className="bg-slate-50/50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
               <tr>
-                <th className="px-8 py-5 w-[30%]">Cliente</th>
-                <th className="px-8 py-5 w-[20%]">Asesor / Servicio</th> {/* [MODIFICADO] Título para incluir servicio */}
-                <th className="px-8 py-5 w-[20%]">Estado / Cita</th>
-                <th className="px-8 py-5 text-right w-[15%]">Saldo</th>
-                <th className="px-8 py-5 text-center w-[15%]">WhatsApp</th>
+                <th className="px-8 py-5 w-[25%]">Cliente</th>
+                <th className="px-8 py-5 w-[18%]">Asesor Asignado</th>
+                <th className="px-8 py-5 w-[17%]">Estado / Cita</th>
+                <th className="px-8 py-5 text-right w-[20%]">Montos ($)</th>
+                <th className="px-8 py-5 text-center w-[20%]">WhatsApp</th>
               </tr>
             </thead>
             {clientesFiltrados.length === 0 ? (
@@ -391,6 +330,10 @@ export default function AdminDashboard() {
             ) : (
               clientesFiltrados.map((c) => {
                 const faltaCita = tieneFaltaDeCita(c);
+                const costo = Number(c.costo_total) || 0;
+                const pagado = Number(c.total_pagado) || 0;
+                const saldo = Number(c.saldo_pendiente) || 0;
+                const esCompleto = saldo <= 0;
                 return (
                   <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
                     <tr 
@@ -403,33 +346,35 @@ export default function AdminDashboard() {
                           <span className="text-[10px] text-slate-400 font-bold mt-0.5">{c.telefono}</span>
                         </div>
                       </td>
-                      {/* [MODIFICADO] Mostramos Asesor y el nombre del servicio debajo */}
+                      <td className="px-8 py-5 font-bold text-slate-600">{c.usuarios?.nombre || 'Sin asignar'}</td>
                       <td className="px-8 py-5">
                         <div className="flex flex-col gap-1">
-                          <span className="font-bold text-slate-600 text-xs">{c.usuarios?.nombre || 'Sin asignar'}</span>
-                          <span className="text-[10px] font-black text-purple-600 uppercase tracking-tight bg-purple-50 px-2 py-0.5 rounded-md w-fit">
-                            {c.servicios_config?.nombre || 'SIN SERVICIO'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-8 py-5">
-                        <div className="flex flex-col gap-1">
-                          <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase inline-block w-fit ${Number(c.saldo_pendiente) === 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                            {Number(c.saldo_pendiente) === 0 ? 'Liquidado' : 'Pendiente'}
+                          <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase inline-block w-fit ${esCompleto ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            {esCompleto ? 'Liquidado' : 'Pendiente'}
                           </span>
                           {faltaCita && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 w-fit animate-pulse">
-                              <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" /></svg>
+                              <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
+                                <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                              </svg>
                               FALTA CITA
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-8 py-5 text-right font-black text-slate-700 italic">${Number(c.saldo_pendiente).toLocaleString()}</td>
+                      <td className="px-8 py-5 text-right font-bold text-xs text-slate-600">
+                        <div className="flex flex-col justify-end">
+                          <div>Total: <span className="text-slate-900 font-black">${costo.toLocaleString()}</span></div>
+                          <div className="text-[10px] text-slate-400 font-medium">Pagado: ${pagado.toLocaleString()}</div>
+                          <div className={`text-[10px] font-black ${esCompleto ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            {esCompleto ? 'Restan: $0' : `Restan: $${saldo.toLocaleString()}`}
+                          </div>
+                        </div>
+                      </td>
                       <td className="px-8 py-5 text-center" onClick={(e) => e.stopPropagation()}>
-                        {Number(c.saldo_pendiente) > 0 && (
+                        {saldo > 0 && (
                           <a 
-                            href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${c.saldo_pendiente}.`)}`} 
+                            href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${saldo}.`)}`} 
                             target="_blank" className="inline-flex p-2.5 bg-green-50 text-green-600 rounded-xl hover:bg-green-600 hover:text-white transition-all"
                           >
                             <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
@@ -451,7 +396,7 @@ export default function AdminDashboard() {
                               <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
                                 <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
                                 <span className="text-xs font-black text-slate-800 uppercase italic">
-                                  {c.estado_visa ? `⏳ ${c.estado_visa}` : '⚠️ Sin estatus registrado'}
+                                  {c.estado_visa ? `⏳ ${c.estado_visa}` : '️ Sin estatus registrado'}
                                 </span>
                               </div>
                               <div className="grid grid-cols-2 gap-2">
@@ -487,7 +432,6 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* MODAL SERVICIOS (Sin cambios) */}
       {isServiciosModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
           <div className="bg-white w-full max-w-2xl rounded-[3rem] p-10 shadow-2xl relative">

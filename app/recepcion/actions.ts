@@ -6,7 +6,6 @@ export async function registrarCliente(formData: FormData) {
   const supabase = await createClient()
   const id = formData.get('id') as string | null;
 
-  // 1. Datos principales del cliente (Titular)
   const dataCliente = {
     nombre: formData.get('nombre') as string,
     telefono: formData.get('telefono') as string || null,
@@ -16,12 +15,17 @@ export async function registrarCliente(formData: FormData) {
     agente_id: formData.get('agente_id') as string || null,
     costo_total: parseFloat(formData.get('costo_total') as string) || 0,
     notas: formData.get('notas') as string || null,
-    ...(!id && { total_pagado: 0, estado_visa: 'Pendiente' })
+    // NUEVO: Flags de "No aplica"
+    no_aplica_cas: formData.get('no_aplica_cas') === 'true',
+    no_aplica_consulado: formData.get('no_aplica_consulado') === 'true',
+    ...(!id && { 
+      total_pagado: 0, 
+      estado_visa: 'Pendiente' 
+    })
   }
 
   let clienteId = id;
 
-  // 2. Insertar o Actualizar el cliente titular
   if (id) {
     const { error } = await supabase.from('clientes').update(dataCliente).eq('id', id);
     if (error) return { success: false, error: error.message };
@@ -31,7 +35,6 @@ export async function registrarCliente(formData: FormData) {
     clienteId = data.id;
   }
 
-  // 3. Procesar Servicios Múltiples (desde JSON oculto)
   const serviciosJson = formData.get('servicios_json') as string;
   if (serviciosJson) {
     try {
@@ -44,7 +47,9 @@ export async function registrarCliente(formData: FormData) {
           cliente_id: clienteId,
           servicio_id: parseInt(s.servicio_id),
           fecha_cas: s.fecha_cas || null,
-          fecha_consulado: s.fecha_consulado || null
+          fecha_consulado: s.fecha_consulado || null,
+          no_aplica_cas: s.no_aplica_cas || false,
+          no_aplica_consulado: s.no_aplica_consulado || false
         }));
         await supabase.from('cliente_servicios').insert(serviciosConCliente);
       }
@@ -53,7 +58,6 @@ export async function registrarCliente(formData: FormData) {
     }
   }
 
-  // 4. Procesar Familiares (desde JSON oculto)
   const familiaresJson = formData.get('familiares_json') as string;
   if (familiaresJson) {
     try {
@@ -83,7 +87,6 @@ export async function registrarCliente(formData: FormData) {
 export async function registrarAbono(clienteId: string, monto: number, metodoPago: string = 'Efectivo') {
   const supabase = await createClient()
   
-  // 1. Obtener datos actuales del cliente
   const { data: cliente, error: errorCliente } = await supabase
     .from('clientes')
     .select('id, nombre, telefono, costo_total, total_pagado')
@@ -96,13 +99,10 @@ export async function registrarAbono(clienteId: string, monto: number, metodoPag
   const nuevoTotalPagado = (cliente.total_pagado || 0) + monto
   const nuevoSaldo = (cliente.costo_total || 0) - nuevoTotalPagado
   
-  // 2. Generar folio único
   const folio = `RV-${Date.now().toString().slice(-8)}`
   
-  // 3. Obtener usuario actual
   const { data: { user } } = await supabase.auth.getUser()
   
-  // 4. Registrar el abono en historial
   const { error: errorAbono } = await supabase.from('abonos').insert([{
     cliente_id: clienteId,
     monto: monto,
@@ -113,7 +113,6 @@ export async function registrarAbono(clienteId: string, monto: number, metodoPag
   
   if (errorAbono) return { success: false, error: errorAbono.message }
   
-  // 5. Actualizar el total pagado del cliente
   const { error: errorUpdate } = await supabase
     .from('clientes')
     .update({ total_pagado: nuevoTotalPagado })
@@ -123,7 +122,6 @@ export async function registrarAbono(clienteId: string, monto: number, metodoPag
   
   revalidatePath('/recepcion')
   
-  // 6. Devolver datos para el recibo
   return { 
     success: true, 
     recibo: {

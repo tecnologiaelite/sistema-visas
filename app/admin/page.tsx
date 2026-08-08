@@ -19,6 +19,8 @@ interface Cliente {
   estado_visa?: string;
   fecha_cas?: string;
   fecha_consulado?: string;
+  no_aplica_cas?: boolean;
+  no_aplica_consulado?: boolean;
   notas?: string;
   observaciones_seguimiento?: string;
   servicios_config?: { nombre: string } | null;
@@ -38,13 +40,14 @@ interface EstructuraStats {
 export default function AdminDashboard() {
   const [clientes, setClientes] = useState<Cliente[]>([])
   const [stats, setStats] = useState<EstructuraStats[]>([])
-  const [totals, setTotals] = useState({ 
-    clientes: 0, 
-    recaudado: 0, 
-    pendiente: 0, 
+  const [totals, setTotals] = useState({
+    clientes: 0,
+    recaudado: 0,
+    pendiente: 0,
     faltaCita: 0,
     deudores: 0,
-    montoDeudores: 0
+    montoDeudores: 0,
+    noAplicaCita: 0
   })
   const [mounted, setMounted] = useState(false)
   const [clienteExpandido, setClienteExpandido] = useState<string | null>(null)
@@ -60,6 +63,7 @@ export default function AdminDashboard() {
   const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
   const [servicioFiltro, setServicioFiltro] = useState<number | null>(null)
   const [mostrarSoloDeudores, setMostrarSoloDeudores] = useState(false)
+  const [mostrarSoloNoAplica, setMostrarSoloNoAplica] = useState(false)
 
   const supabase = createClient()
 
@@ -77,7 +81,7 @@ export default function AdminDashboard() {
     while (hasMore) {
       let query = supabase
         .from('clientes')
-        .select(`id, nombre, telefono, tipo_servicio_id, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
+        .select(`id, nombre, telefono, tipo_servicio_id, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, no_aplica_cas, no_aplica_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
         .range(page * pageSize, (page + 1) * pageSize - 1)
       if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
       if (fechaFin) query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
@@ -101,16 +105,22 @@ export default function AdminDashboard() {
     const listaClientes = allData as unknown as Cliente[]
     const rec = listaClientes.reduce((acc, curr: any) => acc + (Number(curr.total_pagado) || 0), 0)
     const pen = listaClientes.reduce((acc, curr: any) => acc + (Number(curr.saldo_pendiente) || 0), 0)
-    
     const deudoresList = listaClientes.filter(c => (Number(c.saldo_pendiente) || 0) > 0)
     const deudoresCount = deudoresList.length
     const montoDeudores = deudoresList.reduce((acc, c) => acc + (Number(c.saldo_pendiente) || 0), 0)
     
+    // Contar clientes que no aplican CAS o Consulado
+    const noAplicaCount = listaClientes.filter(c => (c.no_aplica_cas || false) || (c.no_aplica_consulado || false)).length
+    
     setClientes(listaClientes)
     const faltaCitaCount = listaClientes.filter(c => {
+      // Si marcó "No aplica" en ambas, no cuenta como falta de cita
+      if ((c.no_aplica_cas || false) && (c.no_aplica_consulado || false)) return false
       const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
       const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
-      return esVisa && (!c.fecha_cas || !c.fecha_consulado)
+      const faltaCas = !(c.no_aplica_cas || false) && !c.fecha_cas
+      const faltaConsulado = !(c.no_aplica_consulado || false) && !c.fecha_consulado
+      return esVisa && (faltaCas || faltaConsulado)
     }).length
     setTotals({ 
       clientes: listaClientes.length, 
@@ -118,7 +128,8 @@ export default function AdminDashboard() {
       pendiente: pen, 
       faltaCita: faltaCitaCount,
       deudores: deudoresCount,
-      montoDeudores: montoDeudores
+      montoDeudores: montoDeudores,
+      noAplicaCita: noAplicaCount
     })
     const agrupado = listaClientes.reduce((acc: Record<string, EstructuraStats>, curr: any) => {
       const nombre = curr.usuarios?.nombre || 'Sin Asignar'
@@ -165,9 +176,12 @@ export default function AdminDashboard() {
   };
 
   const tieneFaltaDeCita = (c: Cliente): boolean => {
+    if ((c.no_aplica_cas || false) && (c.no_aplica_consulado || false)) return false
     const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
     const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
-    return esVisa && (!c.fecha_cas || !c.fecha_consulado)
+    const faltaCas = !(c.no_aplica_cas || false) && !c.fecha_cas
+    const faltaConsulado = !(c.no_aplica_consulado || false) && !c.fecha_consulado
+    return esVisa && (faltaCas || faltaConsulado)
   }
 
   const handleBarClick = (data: any) => {
@@ -178,6 +192,10 @@ export default function AdminDashboard() {
 
   const esDeudor = (c: Cliente): boolean => {
     return (Number(c.saldo_pendiente) || 0) > 0
+  }
+
+  const noAplicaCita = (c: Cliente): boolean => {
+    return (c.no_aplica_cas || false) || (c.no_aplica_consulado || false)
   }
 
   const clientesFiltrados = clientes.filter(c => {
@@ -193,7 +211,8 @@ export default function AdminDashboard() {
     const coincideAsesor = asesorFiltro ? nombreAsesor === asesorFiltro : true
     const coincideServicio = servicioFiltro ? c.tipo_servicio_id === servicioFiltro : true
     const coincideDeudor = mostrarSoloDeudores ? esDeudor(c) : true
-    return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio && coincideDeudor
+    const coincideNoAplica = mostrarSoloNoAplica ? noAplicaCita(c) : true
+    return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio && coincideDeudor && coincideNoAplica
   })
 
   const toggleExpansión = (id: string) => {
@@ -223,9 +242,8 @@ export default function AdminDashboard() {
         </div>
       </header>
 
-      {/* KPIS - 6 tarjetas con números ajustados */}
-      <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4">
-        {/* Filtro Rango Fechas */}
+      {/* KPIS */}
+      <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3 md:gap-4">
         <div className="bg-white p-4 md:p-5 rounded-2xl border-2 border-slate-100 flex flex-col gap-2 shadow-sm justify-center min-w-0">
           <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
           <div className="grid grid-cols-2 gap-2">
@@ -233,23 +251,19 @@ export default function AdminDashboard() {
             <input type="date" value={fechaFin} onChange={(e) => setFechaFin(e.target.value)} className="text-xs font-bold p-2 bg-slate-50 rounded-lg outline-none text-slate-900 border border-slate-200 focus:border-indigo-500 min-w-0" />
           </div>
         </div>
-
-        {/* Expedientes */}
         <div 
           onClick={() => {
             setMostrarSoloConPago(false); setMostrarSoloPendientes(false); setMostrarSoloFaltaCita(false); 
-            setAsesorFiltro(null); setServicioFiltro(null); setMostrarSoloDeudores(false);
+            setAsesorFiltro(null); setServicioFiltro(null); setMostrarSoloDeudores(false); setMostrarSoloNoAplica(false);
           }}
-          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores ? 'ring-2 ring-indigo-500 bg-indigo-50/50' : 'hover:bg-slate-50'}`}
+          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores && !mostrarSoloNoAplica ? 'ring-2 ring-indigo-500 bg-indigo-50/50' : 'hover:bg-slate-50'}`}
         >
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Expedientes</p>
           <p className="text-2xl md:text-3xl font-black text-slate-900 tracking-tighter break-all leading-tight">{totals.clientes}</p>
-          {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores && (
+          {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores && !mostrarSoloNoAplica && (
             <p className="text-[9px] font-black text-indigo-600 mt-1 uppercase tracking-wider">* Todos</p>
           )}
         </div>
-
-        {/* Caja */}
         <div 
           onClick={() => { 
             setMostrarSoloConPago(!mostrarSoloConPago);
@@ -258,17 +272,16 @@ export default function AdminDashboard() {
             if (asesorFiltro) setAsesorFiltro(null);
             if (servicioFiltro) setServicioFiltro(null);
             if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
+            if (mostrarSoloNoAplica) setMostrarSoloNoAplica(false);
           }}
           className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloConPago ? 'ring-2 ring-emerald-500 bg-emerald-50/50' : 'hover:bg-slate-50'}`}
         >
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Caja</p>
           <p className="text-xl md:text-2xl font-black text-emerald-600 tracking-tighter break-all leading-tight">${totals.recaudado.toLocaleString()}</p>
           {mostrarSoloConPago && (
-            <p className="text-[9px] font-black text-emerald-600 mt-1 uppercase tracking-wider">* Filtrando (clic para quitar)</p>
+            <p className="text-[9px] font-black text-emerald-600 mt-1 uppercase tracking-wider">* Filtrando</p>
           )}
         </div>
-
-        {/* Pendiente */}
         <div 
           onClick={() => { 
             setMostrarSoloPendientes(!mostrarSoloPendientes);
@@ -277,17 +290,16 @@ export default function AdminDashboard() {
             if (asesorFiltro) setAsesorFiltro(null);
             if (servicioFiltro) setServicioFiltro(null);
             if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
+            if (mostrarSoloNoAplica) setMostrarSoloNoAplica(false);
           }}
           className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloPendientes ? 'ring-2 ring-rose-500 bg-rose-50/50' : 'hover:bg-slate-50'}`}
         >
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Pendiente</p>
           <p className="text-xl md:text-2xl font-black text-rose-600 tracking-tighter break-all leading-tight">${totals.pendiente.toLocaleString()}</p>
           {mostrarSoloPendientes && (
-            <p className="text-[9px] font-black text-rose-600 mt-1 uppercase tracking-wider">* Filtrando (clic para quitar)</p>
+            <p className="text-[9px] font-black text-rose-600 mt-1 uppercase tracking-wider">* Filtrando</p>
           )}
         </div>
-
-        {/* Falta Cita */}
         <div 
           onClick={() => { 
             setMostrarSoloFaltaCita(!mostrarSoloFaltaCita);
@@ -296,17 +308,16 @@ export default function AdminDashboard() {
             if (asesorFiltro) setAsesorFiltro(null);
             if (servicioFiltro) setServicioFiltro(null);
             if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
+            if (mostrarSoloNoAplica) setMostrarSoloNoAplica(false);
           }}
           className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloFaltaCita ? 'ring-2 ring-amber-500 bg-amber-50/50' : 'hover:bg-slate-50'}`}
         >
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Falta Cita</p>
           <p className="text-2xl md:text-3xl font-black text-amber-600 tracking-tighter break-all leading-tight">{totals.faltaCita}</p>
           {mostrarSoloFaltaCita && (
-            <p className="text-[9px] font-black text-amber-600 mt-1 uppercase tracking-wider">* Filtrando (clic para quitar)</p>
+            <p className="text-[9px] font-black text-amber-600 mt-1 uppercase tracking-wider">* Filtrando</p>
           )}
         </div>
-
-        {/* Deudores */}
         <div 
           onClick={() => { 
             setMostrarSoloDeudores(!mostrarSoloDeudores);
@@ -315,6 +326,7 @@ export default function AdminDashboard() {
             if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
             if (asesorFiltro) setAsesorFiltro(null);
             if (servicioFiltro) setServicioFiltro(null);
+            if (mostrarSoloNoAplica) setMostrarSoloNoAplica(false);
           }}
           className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloDeudores ? 'ring-2 ring-red-500 bg-red-50/50' : 'hover:bg-slate-50'}`}
         >
@@ -322,7 +334,25 @@ export default function AdminDashboard() {
           <p className="text-lg md:text-xl font-black text-red-600 tracking-tighter break-all leading-tight">${totals.montoDeudores.toLocaleString()}</p>
           <p className="text-[9px] font-black text-red-500 mt-0.5 uppercase tracking-wider truncate">{totals.deudores} cliente(s)</p>
           {mostrarSoloDeudores && (
-            <p className="text-[9px] font-black text-red-600 mt-1 uppercase tracking-wider">* Filtrando (clic para quitar)</p>
+            <p className="text-[9px] font-black text-red-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+          )}
+        </div>
+        <div 
+          onClick={() => { 
+            setMostrarSoloNoAplica(!mostrarSoloNoAplica);
+            if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
+            if (mostrarSoloConPago) setMostrarSoloConPago(false);
+            if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
+            if (asesorFiltro) setAsesorFiltro(null);
+            if (servicioFiltro) setServicioFiltro(null);
+            if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
+          }}
+          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloNoAplica ? 'ring-2 ring-slate-500 bg-slate-100/50' : 'hover:bg-slate-50'}`}
+        >
+          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">No Aplica</p>
+          <p className="text-2xl md:text-3xl font-black text-slate-600 tracking-tighter break-all leading-tight">{totals.noAplicaCita}</p>
+          {mostrarSoloNoAplica && (
+            <p className="text-[9px] font-black text-slate-600 mt-1 uppercase tracking-wider">* Filtrando</p>
           )}
         </div>
       </section>
@@ -385,6 +415,11 @@ export default function AdminDashboard() {
                   💰 Solo deudores
                 </span>
               )}
+              {mostrarSoloNoAplica && (
+                <span className="inline-block bg-slate-200 text-slate-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
+                  ✓ No aplica cita
+                </span>
+              )}
             </h3>
             <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-1">* Haz clic en la fila de un cliente para ver su expediente completo</p>
           </div>
@@ -433,6 +468,7 @@ export default function AdminDashboard() {
                 const saldo = Number(c.saldo_pendiente) || 0;
                 const esCompleto = saldo <= 0;
                 const esDeudorCliente = esDeudor(c);
+                const tieneNoAplica = noAplicaCita(c);
                 return (
                   <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
                     <tr 
@@ -469,6 +505,11 @@ export default function AdminDashboard() {
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 w-fit animate-pulse">
                               <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" /></svg>
                               FALTA CITA
+                            </span>
+                          )}
+                          {tieneNoAplica && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-200 text-slate-700 text-[9px] font-black uppercase tracking-wider rounded-full w-fit">
+                              ✓ NO APLICA
                             </span>
                           )}
                         </div>
@@ -511,13 +552,41 @@ export default function AdminDashboard() {
                                 </span>
                               </div>
                               <div className="grid grid-cols-2 gap-2">
-                                <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_cas ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
+                                <div className={`p-3 rounded-xl border shadow-sm text-center ${
+                                  (c.no_aplica_cas || false)
+                                    ? 'bg-slate-100 border-slate-300'
+                                    : !c.fecha_cas
+                                      ? 'bg-amber-50 border-amber-300'
+                                      : 'bg-white border-slate-100'
+                                }`}>
                                   <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Cita CAS</span>
-                                  <span className={`text-xs font-bold ${!c.fecha_cas ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_cas || '️ Sin asignar'}</span>
+                                  <span className={`text-xs font-bold ${
+                                    (c.no_aplica_cas || false)
+                                      ? 'text-slate-500'
+                                      : !c.fecha_cas
+                                        ? 'text-amber-700'
+                                        : 'text-slate-700'
+                                  }`}>
+                                    {(c.no_aplica_cas || false) ? '✓ No aplica' : (c.fecha_cas || '⚠️ Sin asignar')}
+                                  </span>
                                 </div>
-                                <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_consulado ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
+                                <div className={`p-3 rounded-xl border shadow-sm text-center ${
+                                  (c.no_aplica_consulado || false)
+                                    ? 'bg-slate-100 border-slate-300'
+                                    : !c.fecha_consulado
+                                      ? 'bg-amber-50 border-amber-300'
+                                      : 'bg-white border-slate-100'
+                                }`}>
                                   <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
-                                  <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '️ Sin asignar'}</span>
+                                  <span className={`text-xs font-bold ${
+                                    (c.no_aplica_consulado || false)
+                                      ? 'text-slate-500'
+                                      : !c.fecha_consulado
+                                        ? 'text-amber-700'
+                                        : 'text-slate-700'
+                                  }`}>
+                                    {(c.no_aplica_consulado || false) ? '✓ No aplica' : (c.fecha_consulado || '⚠️ Sin asignar')}
+                                  </span>
                                 </div>
                               </div>
                             </div>

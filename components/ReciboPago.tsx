@@ -1,3 +1,4 @@
+// components/ReciboPago.tsx
 'use client'
 
 interface DatosRecibo {
@@ -21,65 +22,171 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
       hour: '2-digit', minute: '2-digit'
     });
 
+    // HTML optimizado para impresora térmica de 58mm (56mm útiles)
     const html = `
       <!DOCTYPE html>
       <html>
       <head>
         <title>Recibo ${datos.folio}</title>
         <style>
-          @page { size: 80mm auto; margin: 0; }
-          * { box-sizing: border-box; margin: 0; padding: 0; }
+          @page {
+            size: 58mm auto;
+            margin: 0;
+          }
+          * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            /* CRÍTICO: Desactivar anti-aliasing para nitidez en térmica */
+            -webkit-font-smoothing: none;
+            -moz-osx-font-smoothing: grayscale;
+          }
           body {
-            font-family: 'Courier New', monospace;
-            width: 80mm;
-            padding: 4mm;
+            font-family: 'Courier New', Courier, monospace;
+            width: 56mm;
+            padding: 2mm;
+            font-size: 11px;
+            color: #000;
+            background: #fff;
+            line-height: 1.3;
+          }
+          .header {
+            text-align: center;
+            border-bottom: 1px dashed #000;
+            padding-bottom: 2mm;
+            margin-bottom: 2mm;
+          }
+          .empresa {
+            font-size: 13px;
+            font-weight: bold;
+            letter-spacing: 0.5px;
+            color: #000;
+          }
+          .subtitulo {
+            font-size: 10px;
+            margin-top: 1mm;
+            color: #000;
+            font-weight: bold;
+          }
+          .info-row {
+            display: flex;
+            justify-content: space-between;
+            margin: 1mm 0;
+            font-size: 10px;
+            color: #000;
+          }
+          .divider {
+            border-top: 1px dashed #000;
+            margin: 2mm 0;
+          }
+          .titulo-seccion {
+            font-weight: bold;
+            text-transform: uppercase;
+            font-size: 10px;
+            margin-bottom: 1mm;
+            color: #000;
+          }
+          .total-row {
+            display: flex;
+            justify-content: space-between;
+            font-weight: bold;
+            margin: 1mm 0;
             font-size: 11px;
             color: #000;
           }
-          .header { text-align: center; border-bottom: 1px dashed #000; padding-bottom: 4mm; margin-bottom: 4mm; }
-          .empresa { font-size: 14px; font-weight: bold; letter-spacing: 1px; }
-          .subtitulo { font-size: 9px; margin-top: 2mm; }
-          .info-row { display: flex; justify-content: space-between; margin: 1mm 0; }
-          .divider { border-top: 1px dashed #000; margin: 3mm 0; }
-          .titulo-seccion { font-weight: bold; text-transform: uppercase; font-size: 10px; margin-bottom: 2mm; }
-          .total-row { display: flex; justify-content: space-between; font-weight: bold; margin: 1mm 0; }
-          .total-final { font-size: 14px; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 2mm 0; margin: 2mm 0; }
-          .footer { text-align: center; margin-top: 4mm; font-size: 9px; }
-          .barcode { text-align: center; font-size: 10px; letter-spacing: 2px; margin-top: 3mm; }
+          .total-final {
+            font-size: 13px;
+            border-top: 1px dashed #000;
+            border-bottom: 1px dashed #000;
+            padding: 2mm 0;
+            margin: 2mm 0;
+          }
+          .total-final .total-row {
+            font-size: 13px;
+          }
+          .footer {
+            text-align: center;
+            margin-top: 3mm;
+            font-size: 9px;
+            color: #000;
+          }
+          .barcode {
+            text-align: center;
+            font-size: 10px;
+            letter-spacing: 1px;
+            margin-top: 2mm;
+            color: #000;
+            font-weight: bold;
+          }
+          /* Evitar saltos de página dentro del recibo */
+          .no-break {
+            page-break-inside: avoid;
+          }
         </style>
       </head>
       <body>
         <div class="header">
-          <div class="empresa">TRÁMITES VISA</div>
+          <div class="empresa">TRAMITES VISA</div>
           <div class="empresa">TIJUANA</div>
           <div class="subtitulo">RECIBO DE PAGO</div>
         </div>
 
-        <div class="info-row"><span>Folio:</span><span><b>${datos.folio}</b></span></div>
-        <div class="info-row"><span>Fecha:</span><span>${fechaFormateada}</span></div>
+        <div class="info-row">
+          <span>Folio:</span>
+          <span><b>${datos.folio}</b></span>
+        </div>
+        <div class="info-row">
+          <span>Fecha:</span>
+          <span>${fechaFormateada}</span>
+        </div>
         
         <div class="divider"></div>
         <div class="titulo-seccion">Cliente</div>
-        <div class="info-row"><span>Nombre:</span><span>${datos.cliente.nombre}</span></div>
-        ${datos.cliente.telefono ? `<div class="info-row"><span>Tel:</span><span>${datos.cliente.telefono}</span></div>` : ''}
+        <div class="info-row">
+          <span>Nombre:</span>
+        </div>
+        <div style="font-size: 10px; font-weight: bold; margin-bottom: 1mm; color: #000; word-wrap: break-word;">
+          ${datos.cliente.nombre}
+        </div>
+        ${datos.cliente.telefono ? `
+        <div class="info-row">
+          <span>Tel:</span>
+          <span>${datos.cliente.telefono}</span>
+        </div>
+        ` : ''}
         
         <div class="divider"></div>
         <div class="titulo-seccion">Detalle</div>
-        <div class="info-row"><span>Costo total:</span><span>$${datos.costoTotal.toLocaleString()}</span></div>
-        <div class="info-row"><span>Saldo anterior:</span><span>$${datos.saldoAnterior.toLocaleString()}</span></div>
-        <div class="info-row"><span>Método pago:</span><span>${datos.metodoPago}</span></div>
-        
-        <div class="total-final">
-          <div class="total-row"><span>ABONADO:</span><span>$${datos.montoAbonado.toLocaleString()}</span></div>
+        <div class="info-row">
+          <span>Costo total:</span>
+          <span>$${datos.costoTotal.toLocaleString()}</span>
+        </div>
+        <div class="info-row">
+          <span>Saldo anterior:</span>
+          <span>$${datos.saldoAnterior.toLocaleString()}</span>
+        </div>
+        <div class="info-row">
+          <span>Metodo pago:</span>
+          <span>${datos.metodoPago}</span>
         </div>
         
-        <div class="total-row"><span>Saldo restante:</span><span><b>$${datos.nuevoSaldo.toLocaleString()}</b></span></div>
-        ${datos.nuevoSaldo <= 0 ? '<div style="text-align:center; margin-top:2mm; font-weight:bold;">*** LIQUIDADO ***</div>' : ''}
+        <div class="total-final">
+          <div class="total-row">
+            <span>ABONADO:</span>
+            <span>$${datos.montoAbonado.toLocaleString()}</span>
+          </div>
+        </div>
+        
+        <div class="total-row">
+          <span>Saldo restante:</span>
+          <span><b>$${datos.nuevoSaldo.toLocaleString()}</b></span>
+        </div>
+        ${datos.nuevoSaldo <= 0 ? '<div style="text-align:center; margin-top:2mm; font-weight:bold; font-size: 11px; color: #000;">*** LIQUIDADO ***</div>' : ''}
         
         <div class="divider"></div>
         <div class="footer">
           <div>Gracias por su preferencia</div>
-          <div style="margin-top:2mm;">Este documento es su comprobante</div>
+          <div style="margin-top:1mm;">Este documento es su comprobante</div>
           <div class="barcode">||||| ${datos.folio} |||||</div>
         </div>
       </body>

@@ -13,6 +13,9 @@ interface RecepcionPageProps {
 }
 
 function tieneFaltaDeCita(c: any): boolean {
+  // Si marcó "No aplica" en ambas, no cuenta como falta de cita
+  if ((c.no_aplica_cas || false) && (c.no_aplica_consulado || false)) return false;
+  
   const serviciosDelCliente = c.cliente_servicios || [];
   
   if (serviciosDelCliente.length > 0) {
@@ -25,7 +28,11 @@ function tieneFaltaDeCita(c: any): boolean {
     });
     
     if (serviciosConVisa.length > 0) {
-      return serviciosConVisa.some((s: any) => !s.fecha_cas || !s.fecha_consulado);
+      return serviciosConVisa.some((s: any) => {
+        const faltaCas = !(s.no_aplica_cas || false) && !s.fecha_cas;
+        const faltaConsulado = !(s.no_aplica_consulado || false) && !s.fecha_consulado;
+        return faltaCas || faltaConsulado;
+      });
     }
   }
   
@@ -36,7 +43,10 @@ function tieneFaltaDeCita(c: any): boolean {
                  nombreServicio.includes('renovacion') ||
                  nombreServicio === '';
   
-  return esVisa && (!c.fecha_cas || !c.fecha_consulado);
+  const faltaCas = !(c.no_aplica_cas || false) && !c.fecha_cas;
+  const faltaConsulado = !(c.no_aplica_consulado || false) && !c.fecha_consulado;
+  
+  return esVisa && (faltaCas || faltaConsulado);
 }
 
 export default async function RecepcionPage({ searchParams }: RecepcionPageProps) {
@@ -60,7 +70,7 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
   let query = supabase
     .from('clientes')
-    .select(`id, nombre, telefono, correo, edad, sexo, agente_id, costo_total, total_pagado, fecha_registro, fecha_cas, fecha_consulado, notas, estado_visa, usuarios!clientes_agente_id_fkey(nombre), servicios_config(nombre), cliente_servicios(servicio_id, fecha_cas, fecha_consulado, servicios_config(id, nombre))`);
+    .select(`id, nombre, telefono, correo, edad, sexo, agente_id, costo_total, total_pagado, fecha_registro, fecha_cas, fecha_consulado, no_aplica_cas, no_aplica_consulado, notas, estado_visa, usuarios!clientes_agente_id_fkey(nombre), servicios_config(nombre), cliente_servicios(servicio_id, fecha_cas, fecha_consulado, no_aplica_cas, no_aplica_consulado, servicios_config(id, nombre))`);
 
   if (searchTerm) {
     query = query.or(`nombre.ilike.%${searchTerm}%,telefono.ilike.%${searchTerm}%`);
@@ -75,8 +85,11 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
   const { data: clientes } = await query.order('fecha_registro', { ascending: false });
 
   const clientesFiltrados = filtroFaltaCita 
-    ? clientes?.filter(c => tieneFaltaDeCita(c))
-    : clientes;
+    ? (clientes || []).filter(c => tieneFaltaDeCita(c))
+    : (clientes || []);
+
+  // NUEVO: Detectar si hay filtros activos
+  const hayFiltrosActivos = searchTerm !== '' || fechaInicio !== '' || fechaFin !== '' || filtroFaltaCita;
 
   async function manejarAbonoForm(formData: FormData) {
     'use server'
@@ -109,7 +122,7 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
         />
       </header>
 
-      {/* FILTROS DE BÚSQUEDA - FORMULARIO CORREGIDO */}
+      {/* FORMULARIO DE FILTROS */}
       <form method="GET" className="grid grid-cols-1 md:grid-cols-12 gap-4 bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm items-end">
         <div className="md:col-span-4 flex flex-col gap-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Buscar Expediente</label>
@@ -139,7 +152,7 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
             className="w-full text-xs font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-slate-900 focus:bg-white transition-all" 
           />
         </div>
-        <div className="md:col-span-3 flex flex-col gap-1.5">
+        <div className="md:col-span-2 flex flex-col gap-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtros</label>
           <label className="flex items-center gap-2 p-3 bg-amber-50 border-2 border-amber-200 rounded-xl cursor-pointer hover:bg-amber-100 transition">
             <input 
@@ -152,13 +165,56 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
             <span className="text-xs font-black text-amber-800 uppercase">Falta Cita</span>
           </label>
         </div>
-        <div className="md:col-span-1">
+        <div className="md:col-span-1 flex flex-col gap-2">
           <button type="submit" className="w-full bg-slate-900 text-white p-3.5 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-indigo-600 transition shadow">
             Filtrar
           </button>
+          {/* NUEVO: Botón para limpiar todos los filtros */}
+          {hayFiltrosActivos && (
+            <a 
+              href="/recepcion"
+              className="w-full bg-rose-600 text-white p-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-rose-700 transition shadow text-center flex items-center justify-center gap-1"
+              title="Limpiar todos los filtros"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+              Limpiar
+            </a>
+          )}
         </div>
       </form>
 
+      {/* NUEVO: Barra de filtros activos con botón grande de limpiar */}
+      {hayFiltrosActivos && (
+        <div className="bg-slate-50 border-2 border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <svg className="h-5 w-5 text-slate-600 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+            </svg>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-black text-slate-700 uppercase">Filtros activos</p>
+              <p className="text-[10px] font-bold text-slate-500 mt-0.5 truncate">
+                {searchTerm && `Búsqueda: "${searchTerm}" `}
+                {fechaInicio && `Desde: ${fechaInicio} `}
+                {fechaFin && `Hasta: ${fechaFin} `}
+                {filtroFaltaCita && '⚠️ Falta cita '}
+              </p>
+            </div>
+          </div>
+          <a
+            href="/recepcion"
+            className="bg-slate-900 text-white px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-700 transition flex items-center gap-2 flex-shrink-0"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+            Limpiar todos los filtros
+          </a>
+        </div>
+      )}
+
+      {/* INDICADOR DE FILTRO ACTIVO (falta cita) */}
       {filtroFaltaCita && (
         <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-xl flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -297,6 +353,11 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                 <tr>
                   <td colSpan={5} className="text-center py-12 text-slate-400 font-bold text-xs uppercase tracking-widest">
                     {filtroFaltaCita ? 'No hay expedientes con falta de cita' : 'No se encontraron expedientes.'}
+                    {hayFiltrosActivos && (
+                      <a href="/recepcion" className="text-indigo-600 font-black text-xs uppercase underline mt-4 block">
+                        Limpiar filtros y ver todos
+                      </a>
+                    )}
                   </td>
                 </tr>
               )}

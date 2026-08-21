@@ -22,176 +22,140 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
       hour: '2-digit', minute: '2-digit'
     });
 
-    // HTML optimizado para impresora térmica de 58mm (56mm útiles)
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Recibo ${datos.folio}</title>
-        <style>
-          @page {
-            size: 58mm auto;
-            margin: 0;
-          }
-          * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            /* CRÍTICO: Desactivar anti-aliasing para nitidez en térmica */
-            -webkit-font-smoothing: none;
-            -moz-osx-font-smoothing: grayscale;
-          }
-          body {
-            font-family: 'Courier New', Courier, monospace;
-            width: 56mm;
-            padding: 2mm;
-            font-size: 11px;
-            color: #000;
-            background: #fff;
-            line-height: 1.3;
-          }
-          .header {
-            text-align: center;
-            border-bottom: 1px dashed #000;
-            padding-bottom: 2mm;
-            margin-bottom: 2mm;
-          }
-          .empresa {
-            font-size: 13px;
-            font-weight: bold;
-            letter-spacing: 0.5px;
-            color: #000;
-          }
-          .subtitulo {
-            font-size: 10px;
-            margin-top: 1mm;
-            color: #000;
-            font-weight: bold;
-          }
-          .info-row {
-            display: flex;
-            justify-content: space-between;
-            margin: 1mm 0;
-            font-size: 10px;
-            color: #000;
-          }
-          .divider {
-            border-top: 1px dashed #000;
-            margin: 2mm 0;
-          }
-          .titulo-seccion {
-            font-weight: bold;
-            text-transform: uppercase;
-            font-size: 10px;
-            margin-bottom: 1mm;
-            color: #000;
-          }
-          .total-row {
-            display: flex;
-            justify-content: space-between;
-            font-weight: bold;
-            margin: 1mm 0;
-            font-size: 11px;
-            color: #000;
-          }
-          .total-final {
-            font-size: 13px;
-            border-top: 1px dashed #000;
-            border-bottom: 1px dashed #000;
-            padding: 2mm 0;
-            margin: 2mm 0;
-          }
-          .total-final .total-row {
-            font-size: 13px;
-          }
-          .footer {
-            text-align: center;
-            margin-top: 3mm;
-            font-size: 9px;
-            color: #000;
-          }
-          .barcode {
-            text-align: center;
-            font-size: 10px;
-            letter-spacing: 1px;
-            margin-top: 2mm;
-            color: #000;
-            font-weight: bold;
-          }
-          /* Evitar saltos de página dentro del recibo */
-          .no-break {
-            page-break-inside: avoid;
-          }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <div class="empresa">TRAMITES VISA</div>
-          <div class="empresa">TIJUANA</div>
-          <div class="subtitulo">RECIBO DE PAGO</div>
-        </div>
-
-        <div class="info-row">
-          <span>Folio:</span>
-          <span><b>${datos.folio}</b></span>
-        </div>
-        <div class="info-row">
-          <span>Fecha:</span>
-          <span>${fechaFormateada}</span>
-        </div>
-        
-        <div class="divider"></div>
-        <div class="titulo-seccion">Cliente</div>
-        <div class="info-row">
-          <span>Nombre:</span>
-        </div>
-        <div style="font-size: 10px; font-weight: bold; margin-bottom: 1mm; color: #000; word-wrap: break-word;">
-          ${datos.cliente.nombre}
-        </div>
-        ${datos.cliente.telefono ? `
-        <div class="info-row">
-          <span>Tel:</span>
-          <span>${datos.cliente.telefono}</span>
-        </div>
-        ` : ''}
-        
-        <div class="divider"></div>
-        <div class="titulo-seccion">Detalle</div>
-        <div class="info-row">
-          <span>Costo total:</span>
-          <span>$${datos.costoTotal.toLocaleString()}</span>
-        </div>
-        <div class="info-row">
-          <span>Saldo anterior:</span>
-          <span>$${datos.saldoAnterior.toLocaleString()}</span>
-        </div>
-        <div class="info-row">
-          <span>Metodo pago:</span>
-          <span>${datos.metodoPago}</span>
-        </div>
-        
-        <div class="total-final">
-          <div class="total-row">
-            <span>ABONADO:</span>
-            <span>$${datos.montoAbonado.toLocaleString()}</span>
-          </div>
-        </div>
-        
-        <div class="total-row">
-          <span>Saldo restante:</span>
-          <span><b>$${datos.nuevoSaldo.toLocaleString()}</b></span>
-        </div>
-        ${datos.nuevoSaldo <= 0 ? '<div style="text-align:center; margin-top:2mm; font-weight:bold; font-size: 11px; color: #000;">*** LIQUIDADO ***</div>' : ''}
-        
-        <div class="divider"></div>
-        <div class="footer">
-          <div>Gracias por su preferencia</div>
-          <div style="margin-top:1mm;">Este documento es su comprobante</div>
-          <div class="barcode">||||| ${datos.folio} |||||</div>
-        </div>
-      </body>
-      </html>
-    `;
+    // HTML completamente reestructurado para máxima compatibilidad con impresoras térmicas
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Recibo ${datos.folio}</title>
+<style>
+  @page {
+    size: 58mm auto;
+    margin: 0;
+    padding: 0;
+  }
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+  body {
+    width: 56mm;
+    margin: 0 auto;
+    padding: 3mm 2mm;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12px;
+    font-weight: bold;
+    color: #000;
+    background: #fff;
+    line-height: 1.4;
+  }
+  .centro { text-align: center; }
+  .negro { color: #000; }
+  .grande { font-size: 14px; }
+  .mediano { font-size: 12px; }
+  .pequeno { font-size: 10px; }
+  .linea {
+    border-top: 1px dashed #000;
+    margin: 3mm 0;
+  }
+  .fila {
+    display: flex;
+    justify-content: space-between;
+    margin: 1mm 0;
+  }
+  .titulo {
+    font-size: 13px;
+    text-transform: uppercase;
+    margin-bottom: 2mm;
+  }
+  .total-box {
+    border-top: 1px dashed #000;
+    border-bottom: 1px dashed #000;
+    padding: 2mm 0;
+    margin: 3mm 0;
+  }
+  .total-box .fila {
+    font-size: 13px;
+  }
+  .barcode {
+    font-family: 'Courier New', monospace;
+    font-size: 11px;
+    letter-spacing: 2px;
+    margin-top: 3mm;
+  }
+</style>
+</head>
+<body>
+  <div class="centro">
+    <div class="grande"><strong>TRAMITES VISA</strong></div>
+    <div class="grande"><strong>TIJUANA</strong></div>
+    <div class="pequeno" style="margin-top: 2mm;">RECIBO DE PAGO</div>
+  </div>
+  
+  <div class="linea"></div>
+  
+  <div class="fila">
+    <span class="pequeno">Folio:</span>
+    <span class="pequeno"><strong>${datos.folio}</strong></span>
+  </div>
+  <div class="fila">
+    <span class="pequeno">Fecha:</span>
+    <span class="pequeno">${fechaFormateada}</span>
+  </div>
+  
+  <div class="linea"></div>
+  
+  <div class="titulo">Cliente</div>
+  <div style="word-wrap: break-word; margin-bottom: 2mm;">
+    <strong>${datos.cliente.nombre}</strong>
+  </div>
+  ${datos.cliente.telefono ? `
+  <div class="fila">
+    <span class="pequeno">Tel:</span>
+    <span class="pequeno">${datos.cliente.telefono}</span>
+  </div>
+  ` : ''}
+  
+  <div class="linea"></div>
+  
+  <div class="titulo">Detalle</div>
+  <div class="fila">
+    <span class="pequeno">Costo total:</span>
+    <span class="pequeno">$${datos.costoTotal.toLocaleString()}</span>
+  </div>
+  <div class="fila">
+    <span class="pequeno">Saldo anterior:</span>
+    <span class="pequeno">$${datos.saldoAnterior.toLocaleString()}</span>
+  </div>
+  <div class="fila">
+    <span class="pequeno">Metodo pago:</span>
+    <span class="pequeno">${datos.metodoPago}</span>
+  </div>
+  
+  <div class="total-box">
+    <div class="fila">
+      <span><strong>ABONADO:</strong></span>
+      <span><strong>$${datos.montoAbonado.toLocaleString()}</strong></span>
+    </div>
+  </div>
+  
+  <div class="fila">
+    <span class="pequeno">Saldo restante:</span>
+    <span class="pequeno"><strong>$${datos.nuevoSaldo.toLocaleString()}</strong></span>
+  </div>
+  
+  ${datos.nuevoSaldo <= 0 ? '<div class="centro" style="margin-top: 3mm;"><strong>*** LIQUIDADO ***</strong></div>' : ''}
+  
+  <div class="linea"></div>
+  
+  <div class="centro pequeno">
+    <div>Gracias por su preferencia</div>
+    <div style="margin-top: 1mm;">Este documento es su comprobante</div>
+    <div class="barcode">||||| ${datos.folio} |||||</div>
+  </div>
+</body>
+</html>`;
 
     ventana.document.write(html);
     ventana.document.close();
@@ -199,7 +163,7 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
     setTimeout(() => {
       ventana.focus();
       ventana.print();
-    }, 300);
+    }, 500);
   };
 
   return (

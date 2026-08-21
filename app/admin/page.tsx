@@ -6,7 +6,6 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import * as XLSX from 'xlsx'
 import Link from 'next/link'
 
-// --- INTERFACES ---
 interface Cliente {
   id: string;
   nombre: string;
@@ -19,8 +18,6 @@ interface Cliente {
   estado_visa?: string;
   fecha_cas?: string;
   fecha_consulado?: string;
-  no_aplica_cas?: boolean;
-  no_aplica_consulado?: boolean;
   notas?: string;
   observaciones_seguimiento?: string;
   servicios_config?: { nombre: string } | null;
@@ -36,6 +33,19 @@ interface EstructuraStats {
   trámites: number;
   recaudado: number;
 }
+interface TipoGasto {
+  id: string;
+  nombre: string;
+}
+interface Gasto {
+  id: string;
+  tipo_gasto_id: string | null;
+  cantidad: number;
+  fecha_pago: string;
+  descripcion: string | null;
+  created_at: string;
+  tipos_gasto?: { nombre: string }[] | null;  // ✅ CORRECTO (es un array)
+}
 
 export default function AdminDashboard() {
   const [clientes, setClientes] = useState<Cliente[]>([])
@@ -47,7 +57,7 @@ export default function AdminDashboard() {
     faltaCita: 0,
     deudores: 0,
     montoDeudores: 0,
-    noAplicaCita: 0
+    totalGastos: 0
   })
   const [mounted, setMounted] = useState(false)
   const [clienteExpandido, setClienteExpandido] = useState<string | null>(null)
@@ -63,7 +73,22 @@ export default function AdminDashboard() {
   const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
   const [servicioFiltro, setServicioFiltro] = useState<number | null>(null)
   const [mostrarSoloDeudores, setMostrarSoloDeudores] = useState(false)
-  const [mostrarSoloNoAplica, setMostrarSoloNoAplica] = useState(false)
+
+  // Estados para módulo de gastos
+  const [vistaActual, setVistaActual] = useState<'dashboard' | 'gastos'>('dashboard')
+  const [tiposGasto, setTiposGasto] = useState<TipoGasto[]>([])
+  const [gastos, setGastos] = useState<Gasto[]>([])
+  const [filtroMesGastos, setFiltroMesGastos] = useState('')
+  const [filtroTipoGasto, setFiltroTipoGasto] = useState<string>('')
+  const [nuevoTipoGasto, setNuevoTipoGasto] = useState('')
+  const [formGasto, setFormGasto] = useState({
+    tipo_gasto_id: '',
+    cantidad: '',
+    fecha_pago: '',
+    descripcion: ''
+  })
+  const [isTiposModalOpen, setIsTiposModalOpen] = useState(false)
+  const [isGastoModalOpen, setIsGastoModalOpen] = useState(false)
 
   const supabase = createClient()
 
@@ -71,7 +96,11 @@ export default function AdminDashboard() {
     setMounted(true)
     fetchData()
     fetchServicios()
-  }, [fechaInicio, fechaFin])
+    if (vistaActual === 'gastos') {
+      fetchTiposGasto()
+      fetchGastos()
+    }
+  }, [fechaInicio, fechaFin, vistaActual, filtroMesGastos, filtroTipoGasto])
 
   async function fetchData() {
     let allData: any[] = []
@@ -81,7 +110,7 @@ export default function AdminDashboard() {
     while (hasMore) {
       let query = supabase
         .from('clientes')
-        .select(`id, nombre, telefono, tipo_servicio_id, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, no_aplica_cas, no_aplica_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
+        .select(`id, nombre, telefono, tipo_servicio_id, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
         .range(page * pageSize, (page + 1) * pageSize - 1)
       if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
       if (fechaFin) query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
@@ -108,28 +137,30 @@ export default function AdminDashboard() {
     const deudoresList = listaClientes.filter(c => (Number(c.saldo_pendiente) || 0) > 0)
     const deudoresCount = deudoresList.length
     const montoDeudores = deudoresList.reduce((acc, c) => acc + (Number(c.saldo_pendiente) || 0), 0)
-    
-    // Contar clientes que no aplican CAS o Consulado
-    const noAplicaCount = listaClientes.filter(c => (c.no_aplica_cas || false) || (c.no_aplica_consulado || false)).length
-    
     setClientes(listaClientes)
     const faltaCitaCount = listaClientes.filter(c => {
-      // Si marcó "No aplica" en ambas, no cuenta como falta de cita
-      if ((c.no_aplica_cas || false) && (c.no_aplica_consulado || false)) return false
       const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
       const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
-      const faltaCas = !(c.no_aplica_cas || false) && !c.fecha_cas
-      const faltaConsulado = !(c.no_aplica_consulado || false) && !c.fecha_consulado
-      return esVisa && (faltaCas || faltaConsulado)
+      return esVisa && (!c.fecha_cas || !c.fecha_consulado)
     }).length
-    setTotals({ 
-      clientes: listaClientes.length, 
-      recaudado: rec, 
-      pendiente: pen, 
+
+    // Calcular total de gastos del mes actual
+    const mesActual = new Date().toISOString().slice(0, 7)
+    const { data: gastosData } = await supabase
+      .from('gastos')
+      .select('cantidad')
+      .gte('fecha_pago', `${mesActual}-01`)
+      .lte('fecha_pago', `${mesActual}-31`)
+    const totalGastos = gastosData?.reduce((acc, g: any) => acc + (Number(g.cantidad) || 0), 0) || 0
+
+    setTotals({
+      clientes: listaClientes.length,
+      recaudado: rec,
+      pendiente: pen,
       faltaCita: faltaCitaCount,
       deudores: deudoresCount,
       montoDeudores: montoDeudores,
-      noAplicaCita: noAplicaCount
+      totalGastos: totalGastos
     })
     const agrupado = listaClientes.reduce((acc: Record<string, EstructuraStats>, curr: any) => {
       const nombre = curr.usuarios?.nombre || 'Sin Asignar'
@@ -159,7 +190,7 @@ export default function AdminDashboard() {
   }
 
   async function eliminarServicio(id: number) {
-    if(!confirm("¿Eliminar este servicio?")) return
+    if (!confirm("¿Eliminar este servicio?")) return
     await supabase.from('servicios_config').delete().eq('id', id)
     fetchServicios()
   }
@@ -176,12 +207,9 @@ export default function AdminDashboard() {
   };
 
   const tieneFaltaDeCita = (c: Cliente): boolean => {
-    if ((c.no_aplica_cas || false) && (c.no_aplica_consulado || false)) return false
     const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase()
     const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
-    const faltaCas = !(c.no_aplica_cas || false) && !c.fecha_cas
-    const faltaConsulado = !(c.no_aplica_consulado || false) && !c.fecha_consulado
-    return esVisa && (faltaCas || faltaConsulado)
+    return esVisa && (!c.fecha_cas || !c.fecha_consulado)
   }
 
   const handleBarClick = (data: any) => {
@@ -192,10 +220,6 @@ export default function AdminDashboard() {
 
   const esDeudor = (c: Cliente): boolean => {
     return (Number(c.saldo_pendiente) || 0) > 0
-  }
-
-  const noAplicaCita = (c: Cliente): boolean => {
-    return (c.no_aplica_cas || false) || (c.no_aplica_consulado || false)
   }
 
   const clientesFiltrados = clientes.filter(c => {
@@ -211,8 +235,7 @@ export default function AdminDashboard() {
     const coincideAsesor = asesorFiltro ? nombreAsesor === asesorFiltro : true
     const coincideServicio = servicioFiltro ? c.tipo_servicio_id === servicioFiltro : true
     const coincideDeudor = mostrarSoloDeudores ? esDeudor(c) : true
-    const coincideNoAplica = mostrarSoloNoAplica ? noAplicaCita(c) : true
-    return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio && coincideDeudor && coincideNoAplica
+    return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio && coincideDeudor
   })
 
   const toggleExpansión = (id: string) => {
@@ -221,13 +244,102 @@ export default function AdminDashboard() {
 
   const COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
 
+  // Funciones para módulo de gastos
+  async function fetchTiposGasto() {
+    const { data } = await supabase.from('tipos_gasto').select('*').order('nombre', { ascending: true })
+    if (data) setTiposGasto(data)
+  }
+
+  async function fetchGastos() {
+    let query = supabase
+      .from('gastos')
+      .select('id, tipo_gasto_id, cantidad, fecha_pago, descripcion, created_at, tipos_gasto(nombre)')
+      .order('fecha_pago', { ascending: false })
+
+    if (filtroMesGastos) {
+      const inicio = `${filtroMesGastos}-01`
+      const fin = `${filtroMesGastos}-31`
+      query = query.gte('fecha_pago', inicio).lte('fecha_pago', fin)
+    }
+    if (filtroTipoGasto) {
+      query = query.eq('tipo_gasto_id', filtroTipoGasto)
+    }
+
+    const { data } = await query
+    if (data) setGastos(data)
+  }
+
+  async function agregarTipoGasto() {
+    if (!nuevoTipoGasto.trim()) return
+    const { error } = await supabase.from('tipos_gasto').insert([{ nombre: nuevoTipoGasto.trim().toUpperCase() }])
+    if (!error) {
+      setNuevoTipoGasto('')
+      fetchTiposGasto()
+    } else {
+      alert('Error al agregar tipo de gasto: ' + error.message)
+    }
+  }
+
+  async function eliminarTipoGasto(id: string) {
+    if (!confirm("¿Eliminar este tipo de gasto?")) return
+    const { error } = await supabase.from('tipos_gasto').delete().eq('id', id)
+    if (!error) {
+      fetchTiposGasto()
+    }
+  }
+
+  async function agregarGasto() {
+    if (!formGasto.tipo_gasto_id || !formGasto.cantidad || !formGasto.fecha_pago) {
+      alert('Completa tipo de gasto, cantidad y fecha de pago')
+      return
+    }
+    const { error } = await supabase.from('gastos').insert([{
+      tipo_gasto_id: formGasto.tipo_gasto_id,
+      cantidad: parseFloat(formGasto.cantidad),
+      fecha_pago: formGasto.fecha_pago,
+      descripcion: formGasto.descripcion || null
+    }])
+    if (!error) {
+      setFormGasto({ tipo_gasto_id: '', cantidad: '', fecha_pago: '', descripcion: '' })
+      setIsGastoModalOpen(false)
+      fetchGastos()
+      fetchData()
+    } else {
+      alert('Error al agregar gasto: ' + error.message)
+    }
+  }
+
+  async function eliminarGasto(id: string) {
+    if (!confirm("¿Eliminar este gasto?")) return
+    const { error } = await supabase.from('gastos').delete().eq('id', id)
+    if (!error) {
+      fetchGastos()
+      fetchData()
+    }
+  }
+
+  const totalGastosFiltrados = gastos.reduce((acc, g) => acc + (Number(g.cantidad) || 0), 0)
+
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6 md:space-y-8 pb-20">
       {/* HEADER */}
       <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
-        <div>
-          <h1 className="text-3xl md:text-4xl font-black text-slate-900 tracking-tighter uppercase italic">Trámites Visa Tijuana</h1>
-          <p className="text-slate-400 font-bold text-xs uppercase tracking-widest mt-1">Panel administrativo central</p>
+        <div className="flex items-center gap-4">
+          <div>
+            <h1 className="text-3xl md:text-4xl font-black text-slate-900 tracking-tighter uppercase italic">Trámites Visa Tijuana</h1>
+            <p className="text-slate-400 font-bold text-xs uppercase tracking-widest mt-1">Panel administrativo central</p>
+          </div>
+          {vistaActual === 'gastos' && (
+            <button
+              onClick={() => setVistaActual('dashboard')}
+              className="bg-slate-900 text-white px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-700 transition flex items-center gap-2"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+              </svg>
+              Volver al Dashboard
+            </button>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <button onClick={() => setIsServiciosModalOpen(true)} className="bg-white border-2 border-indigo-100 text-indigo-600 px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-indigo-50 transition shadow-sm">
@@ -242,375 +354,473 @@ export default function AdminDashboard() {
         </div>
       </header>
 
-      {/* KPIS */}
-      <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3 md:gap-4">
-        <div className="bg-white p-4 md:p-5 rounded-2xl border-2 border-slate-100 flex flex-col gap-2 shadow-sm justify-center min-w-0">
-          <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
-          <div className="grid grid-cols-2 gap-2">
-            <input type="date" value={fechaInicio} onChange={(e) => setFechaInicio(e.target.value)} className="text-xs font-bold p-2 bg-slate-50 rounded-lg outline-none text-slate-900 border border-slate-200 focus:border-indigo-500 min-w-0" />
-            <input type="date" value={fechaFin} onChange={(e) => setFechaFin(e.target.value)} className="text-xs font-bold p-2 bg-slate-50 rounded-lg outline-none text-slate-900 border border-slate-200 focus:border-indigo-500 min-w-0" />
-          </div>
-        </div>
-        <div 
-          onClick={() => {
-            setMostrarSoloConPago(false); setMostrarSoloPendientes(false); setMostrarSoloFaltaCita(false); 
-            setAsesorFiltro(null); setServicioFiltro(null); setMostrarSoloDeudores(false); setMostrarSoloNoAplica(false);
-          }}
-          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores && !mostrarSoloNoAplica ? 'ring-2 ring-indigo-500 bg-indigo-50/50' : 'hover:bg-slate-50'}`}
-        >
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Expedientes</p>
-          <p className="text-2xl md:text-3xl font-black text-slate-900 tracking-tighter break-all leading-tight">{totals.clientes}</p>
-          {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores && !mostrarSoloNoAplica && (
-            <p className="text-[9px] font-black text-indigo-600 mt-1 uppercase tracking-wider">* Todos</p>
-          )}
-        </div>
-        <div 
-          onClick={() => { 
-            setMostrarSoloConPago(!mostrarSoloConPago);
-            if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
-            if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
-            if (asesorFiltro) setAsesorFiltro(null);
-            if (servicioFiltro) setServicioFiltro(null);
-            if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
-            if (mostrarSoloNoAplica) setMostrarSoloNoAplica(false);
-          }}
-          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloConPago ? 'ring-2 ring-emerald-500 bg-emerald-50/50' : 'hover:bg-slate-50'}`}
-        >
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Caja</p>
-          <p className="text-xl md:text-2xl font-black text-emerald-600 tracking-tighter break-all leading-tight">${totals.recaudado.toLocaleString()}</p>
-          {mostrarSoloConPago && (
-            <p className="text-[9px] font-black text-emerald-600 mt-1 uppercase tracking-wider">* Filtrando</p>
-          )}
-        </div>
-        <div 
-          onClick={() => { 
-            setMostrarSoloPendientes(!mostrarSoloPendientes);
-            if (mostrarSoloConPago) setMostrarSoloConPago(false);
-            if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
-            if (asesorFiltro) setAsesorFiltro(null);
-            if (servicioFiltro) setServicioFiltro(null);
-            if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
-            if (mostrarSoloNoAplica) setMostrarSoloNoAplica(false);
-          }}
-          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloPendientes ? 'ring-2 ring-rose-500 bg-rose-50/50' : 'hover:bg-slate-50'}`}
-        >
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Pendiente</p>
-          <p className="text-xl md:text-2xl font-black text-rose-600 tracking-tighter break-all leading-tight">${totals.pendiente.toLocaleString()}</p>
-          {mostrarSoloPendientes && (
-            <p className="text-[9px] font-black text-rose-600 mt-1 uppercase tracking-wider">* Filtrando</p>
-          )}
-        </div>
-        <div 
-          onClick={() => { 
-            setMostrarSoloFaltaCita(!mostrarSoloFaltaCita);
-            if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
-            if (mostrarSoloConPago) setMostrarSoloConPago(false);
-            if (asesorFiltro) setAsesorFiltro(null);
-            if (servicioFiltro) setServicioFiltro(null);
-            if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
-            if (mostrarSoloNoAplica) setMostrarSoloNoAplica(false);
-          }}
-          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloFaltaCita ? 'ring-2 ring-amber-500 bg-amber-50/50' : 'hover:bg-slate-50'}`}
-        >
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Falta Cita</p>
-          <p className="text-2xl md:text-3xl font-black text-amber-600 tracking-tighter break-all leading-tight">{totals.faltaCita}</p>
-          {mostrarSoloFaltaCita && (
-            <p className="text-[9px] font-black text-amber-600 mt-1 uppercase tracking-wider">* Filtrando</p>
-          )}
-        </div>
-        <div 
-          onClick={() => { 
-            setMostrarSoloDeudores(!mostrarSoloDeudores);
-            if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
-            if (mostrarSoloConPago) setMostrarSoloConPago(false);
-            if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
-            if (asesorFiltro) setAsesorFiltro(null);
-            if (servicioFiltro) setServicioFiltro(null);
-            if (mostrarSoloNoAplica) setMostrarSoloNoAplica(false);
-          }}
-          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloDeudores ? 'ring-2 ring-red-500 bg-red-50/50' : 'hover:bg-slate-50'}`}
-        >
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Deudores</p>
-          <p className="text-lg md:text-xl font-black text-red-600 tracking-tighter break-all leading-tight">${totals.montoDeudores.toLocaleString()}</p>
-          <p className="text-[9px] font-black text-red-500 mt-0.5 uppercase tracking-wider truncate">{totals.deudores} cliente(s)</p>
-          {mostrarSoloDeudores && (
-            <p className="text-[9px] font-black text-red-600 mt-1 uppercase tracking-wider">* Filtrando</p>
-          )}
-        </div>
-        <div 
-          onClick={() => { 
-            setMostrarSoloNoAplica(!mostrarSoloNoAplica);
-            if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
-            if (mostrarSoloConPago) setMostrarSoloConPago(false);
-            if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
-            if (asesorFiltro) setAsesorFiltro(null);
-            if (servicioFiltro) setServicioFiltro(null);
-            if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
-          }}
-          className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloNoAplica ? 'ring-2 ring-slate-500 bg-slate-100/50' : 'hover:bg-slate-50'}`}
-        >
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">No Aplica</p>
-          <p className="text-2xl md:text-3xl font-black text-slate-600 tracking-tighter break-all leading-tight">{totals.noAplicaCita}</p>
-          {mostrarSoloNoAplica && (
-            <p className="text-[9px] font-black text-slate-600 mt-1 uppercase tracking-wider">* Filtrando</p>
-          )}
-        </div>
-      </section>
-
-      {/* GRÁFICA */}
-      <div className="bg-white p-6 md:p-10 rounded-3xl border border-slate-200 shadow-sm h-[400px] w-full min-w-0 flex flex-col">
-        <div className="flex justify-between items-start mb-6">
-          <div>
-            <h3 className="text-lg md:text-xl font-black text-slate-800 uppercase tracking-tighter">Productividad por Asesor</h3>
-            <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-0.5">* Haz clic en una barra para filtrar los clientes del asesor</p>
-          </div>
-          {asesorFiltro && (
-            <button onClick={() => setAsesorFiltro(null)} className="bg-indigo-50 text-indigo-700 border border-indigo-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-100 transition flex items-center gap-2">
-              <span>Filtrando: {asesorFiltro}</span>
-              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
-            </button>
-          )}
-        </div>
-        <div className="flex-1 w-full min-w-0 relative">
-          {mounted && stats.length > 0 ? (
-            <ResponsiveContainer width="100%" height="95%">
-              <BarChart data={stats} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12, fontWeight: 'bold'}} dy={10} />
-                <YAxis axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12}} />
-                <Tooltip cursor={{fill: '#f8fafc'}} contentStyle={{borderRadius: '20px', border: 'none', boxShadow: '0 10px 15px rgba(0,0,0,0.05)', fontWeight: 'bold'}} />
-                <Bar dataKey="trámites" radius={[10, 10, 10, 10]} barSize={50} onClick={handleBarClick} style={{ cursor: 'pointer' }}>
-                  {stats.map((entry, index) => {
-                    const isActive = !asesorFiltro || asesorFiltro === entry.name
-                    return <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} opacity={isActive ? 1 : 0.3} />
-                  })}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="w-full h-full flex items-center justify-center text-slate-400 font-bold text-xs uppercase tracking-widest">
-              No hay datos disponibles en el rango de fechas seleccionado
+      {/* VISTA DASHBOARD */}
+      {vistaActual === 'dashboard' && (
+        <>
+          {/* KPIS */}
+          <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3 md:gap-4">
+            {/* Filtro Rango Fechas */}
+            <div className="bg-white p-4 md:p-5 rounded-2xl border-2 border-slate-100 flex flex-col gap-2 shadow-sm justify-center min-w-0">
+              <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
+              <div className="grid grid-cols-2 gap-2">
+                <input type="date" value={fechaInicio} onChange={(e) => setFechaInicio(e.target.value)} className="text-xs font-bold p-2 bg-slate-50 rounded-lg outline-none text-slate-900 border border-slate-200 focus:border-indigo-500 min-w-0" />
+                <input type="date" value={fechaFin} onChange={(e) => setFechaFin(e.target.value)} className="text-xs font-bold p-2 bg-slate-50 rounded-lg outline-none text-slate-900 border border-slate-200 focus:border-indigo-500 min-w-0" />
+              </div>
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* TABLA DE CLIENTES */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-6 md:p-8 border-b flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-50/30">
-          <div className="min-w-0 flex-1">
-            <h3 className="text-lg md:text-xl font-black text-slate-800 uppercase tracking-tighter flex flex-wrap items-center gap-2">
-              Listado de Expedientes
-              {asesorFiltro && <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Asesor: {asesorFiltro}</span>}
-              {mostrarSoloConPago && <span className="inline-block bg-emerald-100 text-emerald-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">✓ Con pagos</span>}
-              {mostrarSoloPendientes && <span className="inline-block bg-rose-100 text-rose-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Solo pendientes</span>}
-              {mostrarSoloFaltaCita && <span className="inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">⚠️ Falta cita</span>}
-              {servicioFiltro && (
-                <span className="inline-block bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                  Servicio: {servicios.find(s => s.id === servicioFiltro)?.nombre || 'Desconocido'}
-                </span>
-              )}
-              {mostrarSoloDeudores && (
-                <span className="inline-block bg-red-100 text-red-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                  💰 Solo deudores
-                </span>
-              )}
-              {mostrarSoloNoAplica && (
-                <span className="inline-block bg-slate-200 text-slate-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                  ✓ No aplica cita
-                </span>
-              )}
-            </h3>
-            <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-1">* Haz clic en la fila de un cliente para ver su expediente completo</p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-            <select
-              value={servicioFiltro || ''}
-              onChange={(e) => setServicioFiltro(e.target.value ? Number(e.target.value) : null)}
-              className="px-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-purple-500 transition-all w-full sm:w-auto"
+            {/* Expedientes */}
+            <div
+              onClick={() => {
+                setMostrarSoloConPago(false); setMostrarSoloPendientes(false); setMostrarSoloFaltaCita(false);
+                setAsesorFiltro(null); setServicioFiltro(null); setMostrarSoloDeudores(false);
+              }}
+              className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores ? 'ring-2 ring-indigo-500 bg-indigo-50/50' : 'hover:bg-slate-50'}`}
             >
-              <option value="">Todos los servicios</option>
-              {servicios.map(s => (
-                <option key={s.id} value={s.id}>{s.nombre}</option>
-              ))}
-            </select>
-            <input 
-              type="text" placeholder="Buscar cliente o asesor..." 
-              value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
-              className="w-full sm:w-72 px-5 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
-            />
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Expedientes</p>
+              <p className="text-2xl md:text-3xl font-black text-slate-900 tracking-tighter break-all leading-tight">{totals.clientes}</p>
+              {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores && (
+                <p className="text-[9px] font-black text-indigo-600 mt-1 uppercase tracking-wider">* Todos</p>
+              )}
+            </div>
+            {/* Caja */}
+            <div
+              onClick={() => {
+                setMostrarSoloConPago(!mostrarSoloConPago);
+                if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
+                if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
+                if (asesorFiltro) setAsesorFiltro(null);
+                if (servicioFiltro) setServicioFiltro(null);
+                if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
+              }}
+              className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloConPago ? 'ring-2 ring-emerald-500 bg-emerald-50/50' : 'hover:bg-slate-50'}`}
+            >
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Caja</p>
+              <p className="text-xl md:text-2xl font-black text-emerald-600 tracking-tighter break-all leading-tight">${totals.recaudado.toLocaleString()}</p>
+              {mostrarSoloConPago && (
+                <p className="text-[9px] font-black text-emerald-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+              )}
+            </div>
+            {/* Pendiente */}
+            <div
+              onClick={() => {
+                setMostrarSoloPendientes(!mostrarSoloPendientes);
+                if (mostrarSoloConPago) setMostrarSoloConPago(false);
+                if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
+                if (asesorFiltro) setAsesorFiltro(null);
+                if (servicioFiltro) setServicioFiltro(null);
+                if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
+              }}
+              className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloPendientes ? 'ring-2 ring-rose-500 bg-rose-50/50' : 'hover:bg-slate-50'}`}
+            >
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Pendiente</p>
+              <p className="text-xl md:text-2xl font-black text-rose-600 tracking-tighter break-all leading-tight">${totals.pendiente.toLocaleString()}</p>
+              {mostrarSoloPendientes && (
+                <p className="text-[9px] font-black text-rose-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+              )}
+            </div>
+            {/* Falta Cita */}
+            <div
+              onClick={() => {
+                setMostrarSoloFaltaCita(!mostrarSoloFaltaCita);
+                if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
+                if (mostrarSoloConPago) setMostrarSoloConPago(false);
+                if (asesorFiltro) setAsesorFiltro(null);
+                if (servicioFiltro) setServicioFiltro(null);
+                if (mostrarSoloDeudores) setMostrarSoloDeudores(false);
+              }}
+              className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloFaltaCita ? 'ring-2 ring-amber-500 bg-amber-50/50' : 'hover:bg-slate-50'}`}
+            >
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Falta Cita</p>
+              <p className="text-2xl md:text-3xl font-black text-amber-600 tracking-tighter break-all leading-tight">{totals.faltaCita}</p>
+              {mostrarSoloFaltaCita && (
+                <p className="text-[9px] font-black text-amber-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+              )}
+            </div>
+            {/* Deudores */}
+            <div
+              onClick={() => {
+                setMostrarSoloDeudores(!mostrarSoloDeudores);
+                if (mostrarSoloPendientes) setMostrarSoloPendientes(false);
+                if (mostrarSoloConPago) setMostrarSoloConPago(false);
+                if (mostrarSoloFaltaCita) setMostrarSoloFaltaCita(false);
+                if (asesorFiltro) setAsesorFiltro(null);
+                if (servicioFiltro) setServicioFiltro(null);
+              }}
+              className={`bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 ${mostrarSoloDeudores ? 'ring-2 ring-red-500 bg-red-50/50' : 'hover:bg-slate-50'}`}
+            >
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Deudores</p>
+              <p className="text-lg md:text-xl font-black text-red-600 tracking-tighter break-all leading-tight">${totals.montoDeudores.toLocaleString()}</p>
+              <p className="text-[9px] font-black text-red-500 mt-0.5 uppercase tracking-wider truncate">{totals.deudores} cliente(s)</p>
+              {mostrarSoloDeudores && (
+                <p className="text-[9px] font-black text-red-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+              )}
+            </div>
+            {/* NUEVA TARJETA: Gastos del Mes */}
+            <div
+              onClick={() => {
+                setVistaActual('gastos')
+                setFiltroMesGastos(new Date().toISOString().slice(0, 7))
+              }}
+              className="bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all min-w-0 hover:bg-orange-50 hover:border-orange-300 group"
+            >
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Gastos del Mes</p>
+              <p className="text-xl md:text-2xl font-black text-orange-600 tracking-tighter break-all leading-tight">${totals.totalGastos.toLocaleString()}</p>
+              <p className="text-[9px] font-black text-orange-500 mt-1 uppercase tracking-wider truncate group-hover:text-orange-700">
+                Ver lista →
+              </p>
+            </div>
+          </section>
+
+          {/* GRÁFICA */}
+          <div className="bg-white p-6 md:p-10 rounded-3xl border border-slate-200 shadow-sm h-[400px] w-full min-w-0 flex flex-col">
+            <div className="flex justify-between items-start mb-6">
+              <div>
+                <h3 className="text-lg md:text-xl font-black text-slate-800 uppercase tracking-tighter">Productividad por Asesor</h3>
+                <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-0.5">* Haz clic en una barra para filtrar los clientes del asesor</p>
+              </div>
+              {asesorFiltro && (
+                <button onClick={() => setAsesorFiltro(null)} className="bg-indigo-50 text-indigo-700 border border-indigo-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-100 transition flex items-center gap-2">
+                  <span>Filtrando: {asesorFiltro}</span>
+                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+              )}
+            </div>
+            <div className="flex-1 w-full min-w-0 relative">
+              {mounted && stats.length > 0 ? (
+                <ResponsiveContainer width="100%" height="95%">
+                  <BarChart data={stats} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12, fontWeight: 'bold' }} dy={10} />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} />
+                    <Tooltip cursor={{ fill: '#f8fafc' }} contentStyle={{ borderRadius: '20px', border: 'none', boxShadow: '0 10px 15px rgba(0,0,0,0.05)', fontWeight: 'bold' }} />
+                    <Bar dataKey="trámites" radius={[10, 10, 10, 10]} barSize={50} onClick={handleBarClick} style={{ cursor: 'pointer' }}>
+                      {stats.map((entry, index) => {
+                        const isActive = !asesorFiltro || asesorFiltro === entry.name
+                        return <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} opacity={isActive ? 1 : 0.3} />
+                      })}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-slate-400 font-bold text-xs uppercase tracking-widest">
+                  No hay datos disponibles en el rango de fechas seleccionado
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left table-fixed min-w-[900px]">
-            <thead className="bg-slate-50/50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
-              <tr>
-                <th className="px-8 py-5 w-[25%]">Cliente</th>
-                <th className="px-8 py-5 w-[20%]">Asesor / Servicio</th>
-                <th className="px-8 py-5 w-[20%]">Estado / Cita</th>
-                <th className="px-8 py-5 text-right w-[15%]">Saldo</th>
-                <th className="px-8 py-5 text-center w-[20%]">WhatsApp</th>
-              </tr>
-            </thead>
-            {clientesFiltrados.length === 0 ? (
-              <tbody>
-                <tr>
-                  <td colSpan={5} className="px-8 py-12 text-center text-slate-400 font-bold text-xs uppercase tracking-widest">
-                    No hay clientes que coincidan con el filtro actual
-                  </td>
-                </tr>
-              </tbody>
-            ) : (
-              clientesFiltrados.map((c) => {
-                const faltaCita = tieneFaltaDeCita(c);
-                const costo = Number(c.costo_total) || 0;
-                const pagado = Number(c.total_pagado) || 0;
-                const saldo = Number(c.saldo_pendiente) || 0;
-                const esCompleto = saldo <= 0;
-                const esDeudorCliente = esDeudor(c);
-                const tieneNoAplica = noAplicaCita(c);
-                return (
-                  <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
-                    <tr 
-                      onClick={() => toggleExpansión(c.id)}
-                      className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''} ${esDeudorCliente ? 'bg-red-50/20' : ''}`}
-                    >
-                      <td className="px-8 py-5">
-                        <div className="flex flex-col">
-                          <div className="flex items-center gap-2">
-                            <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
-                            {esDeudorCliente && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-100 text-red-800 text-[8px] font-black uppercase tracking-wider rounded-full border border-red-300">
-                                💰 DEUDOR
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[10px] text-slate-400 font-bold mt-0.5">{c.telefono}</span>
-                        </div>
-                      </td>
-                      <td className="px-8 py-5">
-                        <div className="flex flex-col gap-1">
-                          <span className="font-bold text-slate-600 text-xs">{c.usuarios?.nombre || 'Sin asignar'}</span>
-                          <span className="text-[10px] font-black text-purple-600 uppercase tracking-tight bg-purple-50 px-2 py-0.5 rounded-md w-fit">
-                            {c.servicios_config?.nombre || 'SIN SERVICIO'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-8 py-5">
-                        <div className="flex flex-col gap-1">
-                          <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase inline-block w-fit ${esCompleto ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                            {esCompleto ? 'Liquidado' : 'Pendiente'}
-                          </span>
-                          {faltaCita && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 w-fit animate-pulse">
-                              <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" /></svg>
-                              FALTA CITA
-                            </span>
-                          )}
-                          {tieneNoAplica && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-200 text-slate-700 text-[9px] font-black uppercase tracking-wider rounded-full w-fit">
-                              ✓ NO APLICA
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-8 py-5 text-right font-bold text-xs text-slate-600">
-                        <div className="flex flex-col justify-end">
-                          <div>Total: <span className="text-slate-900 font-black">${costo.toLocaleString()}</span></div>
-                          <div className="text-[10px] text-slate-400 font-medium">Pagado: ${pagado.toLocaleString()}</div>
-                          <div className={`text-[10px] font-black ${esCompleto ? 'text-emerald-600' : 'text-red-600'}`}>
-                            {esCompleto ? 'Restan: $0' : `Restan: $${saldo.toLocaleString()}`}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-8 py-5 text-center" onClick={(e) => e.stopPropagation()}>
-                        {saldo > 0 && (
-                          <a 
-                            href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${saldo}.`)}`} 
-                            target="_blank" className="inline-flex p-2.5 bg-green-50 text-green-600 rounded-xl hover:bg-green-600 hover:text-white transition-all"
-                          >
-                            <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
-                          </a>
-                        )}
+
+          {/* TABLA DE CLIENTES */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-6 md:p-8 border-b flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-50/30">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-lg md:text-xl font-black text-slate-800 uppercase tracking-tighter flex flex-wrap items-center gap-2">
+                  Listado de Expedientes
+                  {asesorFiltro && <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Asesor: {asesorFiltro}</span>}
+                  {mostrarSoloConPago && <span className="inline-block bg-emerald-100 text-emerald-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">✓ Con pagos</span>}
+                  {mostrarSoloPendientes && <span className="inline-block bg-rose-100 text-rose-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Solo pendientes</span>}
+                  {mostrarSoloFaltaCita && <span className="inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">️ Falta cita</span>}
+                  {servicioFiltro && (
+                    <span className="inline-block bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
+                      Servicio: {servicios.find(s => s.id === servicioFiltro)?.nombre || 'Desconocido'}
+                    </span>
+                  )}
+                  {mostrarSoloDeudores && (
+                    <span className="inline-block bg-red-100 text-red-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
+                      💰 Solo deudores
+                    </span>
+                  )}
+                </h3>
+                <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider mt-1">* Haz clic en la fila de un cliente para ver su expediente completo</p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
+                <select
+                  value={servicioFiltro || ''}
+                  onChange={(e) => setServicioFiltro(e.target.value ? Number(e.target.value) : null)}
+                  className="px-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-purple-500 transition-all w-full sm:w-auto"
+                >
+                  <option value="">Todos los servicios</option>
+                  {servicios.map(s => (
+                    <option key={s.id} value={s.id}>{s.nombre}</option>
+                  ))}
+                </select>
+                <input
+                  type="text" placeholder="Buscar cliente o asesor..."
+                  value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
+                  className="w-full sm:w-72 px-5 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
+                />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left table-fixed min-w-[900px]">
+                <thead className="bg-slate-50/50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                  <tr>
+                    <th className="px-8 py-5 w-[25%]">Cliente</th>
+                    <th className="px-8 py-5 w-[20%]">Asesor / Servicio</th>
+                    <th className="px-8 py-5 w-[20%]">Estado / Cita</th>
+                    <th className="px-8 py-5 text-right w-[15%]">Saldo</th>
+                    <th className="px-8 py-5 text-center w-[20%]">WhatsApp</th>
+                  </tr>
+                </thead>
+                {clientesFiltrados.length === 0 ? (
+                  <tbody>
+                    <tr>
+                      <td colSpan={5} className="px-8 py-12 text-center text-slate-400 font-bold text-xs uppercase tracking-widest">
+                        No hay clientes que coincidan con el filtro actual
                       </td>
                     </tr>
-                    {clienteExpandido === c.id && (
-                      <tr className="bg-slate-50/50">
-                        <td colSpan={5} className="px-8 py-6 border-l-4 border-indigo-600">
-                          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 text-slate-800">
-                            <div className="md:col-span-4 space-y-4">
-                              <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
-                                <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Tipo de Servicio</span>
-                                <span className="text-xs font-black bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full uppercase inline-block">
-                                  {c.servicios_config?.nombre || 'VISA CONSULAR'}
-                                </span>
-                              </div>
-                              <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
-                                <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
-                                <span className="text-xs font-black text-slate-800 uppercase italic">
-                                  {c.estado_visa ? `⏳ ${c.estado_visa}` : '⚠️ Sin estatus registrado'}
-                                </span>
-                              </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <div className={`p-3 rounded-xl border shadow-sm text-center ${
-                                  (c.no_aplica_cas || false)
-                                    ? 'bg-slate-100 border-slate-300'
-                                    : !c.fecha_cas
-                                      ? 'bg-amber-50 border-amber-300'
-                                      : 'bg-white border-slate-100'
-                                }`}>
-                                  <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Cita CAS</span>
-                                  <span className={`text-xs font-bold ${
-                                    (c.no_aplica_cas || false)
-                                      ? 'text-slate-500'
-                                      : !c.fecha_cas
-                                        ? 'text-amber-700'
-                                        : 'text-slate-700'
-                                  }`}>
-                                    {(c.no_aplica_cas || false) ? '✓ No aplica' : (c.fecha_cas || '⚠️ Sin asignar')}
+                  </tbody>
+                ) : (
+                  clientesFiltrados.map((c) => {
+                    const faltaCita = tieneFaltaDeCita(c);
+                    const costo = Number(c.costo_total) || 0;
+                    const pagado = Number(c.total_pagado) || 0;
+                    const saldo = Number(c.saldo_pendiente) || 0;
+                    const esCompleto = saldo <= 0;
+                    const esDeudorCliente = esDeudor(c);
+                    return (
+                      <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
+                        <tr
+                          onClick={() => toggleExpansión(c.id)}
+                          className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''} ${esDeudorCliente ? 'bg-red-50/20' : ''}`}
+                        >
+                          <td className="px-8 py-5">
+                            <div className="flex flex-col">
+                              <div className="flex items-center gap-2">
+                                <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
+                                {esDeudorCliente && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-100 text-red-800 text-[8px] font-black uppercase tracking-wider rounded-full border border-red-300">
+                                    💰 DEUDOR
                                   </span>
-                                </div>
-                                <div className={`p-3 rounded-xl border shadow-sm text-center ${
-                                  (c.no_aplica_consulado || false)
-                                    ? 'bg-slate-100 border-slate-300'
-                                    : !c.fecha_consulado
-                                      ? 'bg-amber-50 border-amber-300'
-                                      : 'bg-white border-slate-100'
-                                }`}>
-                                  <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
-                                  <span className={`text-xs font-bold ${
-                                    (c.no_aplica_consulado || false)
-                                      ? 'text-slate-500'
-                                      : !c.fecha_consulado
-                                        ? 'text-amber-700'
-                                        : 'text-slate-700'
-                                  }`}>
-                                    {(c.no_aplica_consulado || false) ? '✓ No aplica' : (c.fecha_consulado || '⚠️ Sin asignar')}
-                                  </span>
-                                </div>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-slate-400 font-bold mt-0.5">{c.telefono}</span>
+                            </div>
+                          </td>
+                          <td className="px-8 py-5">
+                            <div className="flex flex-col gap-1">
+                              <span className="font-bold text-slate-600 text-xs">{c.usuarios?.nombre || 'Sin asignar'}</span>
+                              <span className="text-[10px] font-black text-purple-600 uppercase tracking-tight bg-purple-50 px-2 py-0.5 rounded-md w-fit">
+                                {c.servicios_config?.nombre || 'SIN SERVICIO'}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-8 py-5">
+                            <div className="flex flex-col gap-1">
+                              <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase inline-block w-fit ${esCompleto ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                                {esCompleto ? 'Liquidado' : 'Pendiente'}
+                              </span>
+                              {faltaCita && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded-full border border-amber-300 w-fit animate-pulse">
+                                  <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" /></svg>
+                                  FALTA CITA
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-8 py-5 text-right font-bold text-xs text-slate-600">
+                            <div className="flex flex-col justify-end">
+                              <div>Total: <span className="text-slate-900 font-black">${costo.toLocaleString()}</span></div>
+                              <div className="text-[10px] text-slate-400 font-medium">Pagado: ${pagado.toLocaleString()}</div>
+                              <div className={`text-[10px] font-black ${esCompleto ? 'text-emerald-600' : 'text-red-600'}`}>
+                                {esCompleto ? 'Restan: $0' : `Restan: $${saldo.toLocaleString()}`}
                               </div>
                             </div>
-                            <div className="md:col-span-8 grid grid-cols-1 gap-4">
-                              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col">
-                                <span className="text-[8px] font-black text-amber-500 uppercase tracking-widest block mb-1">Notas Iniciales del Trámite</span>
-                                <p className="text-xs font-black text-slate-700 uppercase italic leading-relaxed">{c.notas || 'Sin notas registradas.'}</p>
+                          </td>
+                          <td className="px-8 py-5 text-center" onClick={(e) => e.stopPropagation()}>
+                            {saldo > 0 && (
+                              <a
+                                href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${saldo}.`)}`}
+                                target="_blank" className="inline-flex p-2.5 bg-green-50 text-green-600 rounded-xl hover:bg-green-600 hover:text-white transition-all"
+                              >
+                                <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z" /></svg>
+                              </a>
+                            )}
+                          </td>
+                        </tr>
+                        {clienteExpandido === c.id && (
+                          <tr className="bg-slate-50/50">
+                            <td colSpan={5} className="px-8 py-6 border-l-4 border-indigo-600">
+                              <div className="grid grid-cols-1 md:grid-cols-12 gap-6 text-slate-800">
+                                <div className="md:col-span-4 space-y-4">
+                                  <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                                    <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Tipo de Servicio</span>
+                                    <span className="text-xs font-black bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full uppercase inline-block">
+                                      {c.servicios_config?.nombre || 'VISA CONSULAR'}
+                                    </span>
+                                  </div>
+                                  <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                                    <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
+                                    <span className="text-xs font-black text-slate-800 uppercase italic">
+                                      {c.estado_visa ? `⏳ ${c.estado_visa}` : '⚠️ Sin estatus registrado'}
+                                    </span>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_cas ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
+                                      <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Cita CAS</span>
+                                      <span className={`text-xs font-bold ${!c.fecha_cas ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_cas || '⚠️ Sin asignar'}</span>
+                                    </div>
+                                    <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_consulado ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
+                                      <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
+                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '⚠️ Sin asignar'}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="md:col-span-8 grid grid-cols-1 gap-4">
+                                  <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col">
+                                    <span className="text-[8px] font-black text-amber-500 uppercase tracking-widest block mb-1">Notas Iniciales del Trámite</span>
+                                    <p className="text-xs font-black text-slate-700 uppercase italic leading-relaxed">{c.notas || 'Sin notas registradas.'}</p>
+                                  </div>
+                                  <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col min-h-[100px]">
+                                    <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-2">Bitácora y Observaciones de Seguimiento</span>
+                                    <p className="text-xs font-medium text-slate-600 whitespace-pre-wrap leading-relaxed flex-1">{c.observaciones_seguimiento || 'No hay actualizaciones de seguimiento por parte del asesor todavía.'}</p>
+                                  </div>
+                                </div>
                               </div>
-                              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex flex-col min-h-[100px]">
-                                <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-2">Bitácora y Observaciones de Seguimiento</span>
-                                <p className="text-xs font-medium text-slate-600 whitespace-pre-wrap leading-relaxed flex-1">{c.observaciones_seguimiento || 'No hay actualizaciones de seguimiento por parte del asesor todavía.'}</p>
-                              </div>
-                            </div>
-                          </div>
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    );
+                  })
+                )}
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* VISTA GASTOS */}
+      {vistaActual === 'gastos' && (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-orange-50 border-2 border-orange-200 p-6 rounded-2xl shadow-sm">
+              <p className="text-[10px] font-black text-orange-600 uppercase tracking-widest mb-1">Total Gastos Filtrados</p>
+              <p className="text-3xl font-black text-orange-700 tracking-tighter">${totalGastosFiltrados.toLocaleString()}</p>
+              <p className="text-[9px] font-black text-orange-500 mt-2 uppercase tracking-wider">{gastos.length} registro(s)</p>
+            </div>
+            <div className="bg-white border-2 border-slate-200 p-6 rounded-2xl shadow-sm flex flex-col justify-center gap-3">
+              <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Filtros</h4>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="month"
+                  value={filtroMesGastos}
+                  onChange={(e) => setFiltroMesGastos(e.target.value)}
+                  className="text-xs font-bold p-2 bg-slate-50 rounded-lg outline-none text-slate-900 border border-slate-200 focus:border-orange-500"
+                  placeholder="Mes"
+                />
+                <select
+                  value={filtroTipoGasto}
+                  onChange={(e) => setFiltroTipoGasto(e.target.value)}
+                  className="text-xs font-bold p-2 bg-slate-50 rounded-lg outline-none text-slate-900 border border-slate-200 focus:border-orange-500"
+                >
+                  <option value="">Todos los tipos</option>
+                  {tiposGasto.map(t => (
+                    <option key={t.id} value={t.id}>{t.nombre}</option>
+                  ))}
+                </select>
+              </div>
+              {(filtroMesGastos || filtroTipoGasto) && (
+                <button
+                  onClick={() => { setFiltroMesGastos(''); setFiltroTipoGasto(''); }}
+                  className="text-[10px] font-black text-orange-600 uppercase tracking-wider hover:text-orange-800"
+                >
+                  ✕ Limpiar filtros
+                </button>
+              )}
+            </div>
+            <div className="bg-white border-2 border-slate-200 p-6 rounded-2xl shadow-sm flex flex-col justify-center gap-3">
+              <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Acciones</h4>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setIsGastoModalOpen(true)}
+                  className="flex-1 bg-orange-600 text-white py-3 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-orange-700 transition shadow-sm"
+                >
+                  + Nuevo Gasto
+                </button>
+                <button
+                  onClick={() => setIsTiposModalOpen(true)}
+                  className="flex-1 bg-slate-900 text-white py-3 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-slate-700 transition shadow-sm"
+                >
+                  Tipos
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-6 md:p-8 border-b bg-slate-50/30">
+              <h3 className="text-lg md:text-xl font-black text-slate-800 uppercase tracking-tighter">
+                Registro de Gastos
+                {filtroMesGastos && (
+                  <span className="ml-3 inline-block bg-orange-100 text-orange-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
+                    Mes: {filtroMesGastos}
+                  </span>
+                )}
+                {filtroTipoGasto && (
+                  <span className="ml-2 inline-block bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
+                    Tipo: {tiposGasto.find(t => t.id === filtroTipoGasto)?.nombre || 'Desconocido'}
+                  </span>
+                )}
+              </h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left table-fixed min-w-[700px]">
+                <thead className="bg-slate-50/50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                  <tr>
+                    <th className="px-6 py-4 w-[25%]">Fecha</th>
+                    <th className="px-6 py-4 w-[25%]">Tipo</th>
+                    <th className="px-6 py-4 w-[25%]">Descripción</th>
+                    <th className="px-6 py-4 text-right w-[15%]">Cantidad</th>
+                    <th className="px-6 py-4 text-center w-[10%]">Acción</th>
+                  </tr>
+                </thead>
+                {gastos.length === 0 ? (
+                  <tbody>
+                    <tr>
+                      <td colSpan={5} className="px-6 py-12 text-center text-slate-400 font-bold text-xs uppercase tracking-widest">
+                        No hay gastos registrados con los filtros actuales
+                      </td>
+                    </tr>
+                  </tbody>
+                ) : (
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {gastos.map((g) => (
+                      <tr key={g.id} className="hover:bg-slate-50/50 transition-colors">
+                        <td className="px-6 py-4">
+                          <span className="font-bold text-slate-700 text-xs">
+                            {new Date(g.fecha_pago).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="inline-block bg-purple-50 text-purple-700 px-2 py-1 rounded-md text-[10px] font-black uppercase tracking-wider">
+                            {g.tipos_gasto?.[0]?.nombre || 'Sin tipo'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="text-xs text-slate-600 font-medium">{g.descripcion || '—'}</span>
+                        </td>
+                        <td className="px-6 py-4 text-right">
+                          <span className="font-black text-orange-600 text-sm">${Number(g.cantidad).toLocaleString()}</span>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <button
+                            onClick={() => eliminarGasto(g.id)}
+                            className="p-2 text-slate-400 hover:text-rose-600 transition"
+                            title="Eliminar gasto"
+                          >
+                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                            </svg>
+                          </button>
                         </td>
                       </tr>
-                    )}
+                    ))}
                   </tbody>
-                );
-              })
-            )}
-          </table>
-        </div>
-      </div>
+                )}
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* MODAL SERVICIOS */}
       {isServiciosModalOpen && (
@@ -622,9 +832,9 @@ export default function AdminDashboard() {
             <h2 className="text-2xl font-black mb-8 uppercase italic text-slate-800">Servicios</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8 bg-slate-50 p-6 rounded-2xl">
               <div className="md:col-span-2">
-                <input type="text" value={nuevoServicio.nombre} onChange={(e) => setNuevoServicio({...nuevoServicio, nombre: e.target.value})} placeholder="Nombre del servicio" className="w-full p-3 rounded-xl border text-slate-900 font-bold" />
+                <input type="text" value={nuevoServicio.nombre} onChange={(e) => setNuevoServicio({ ...nuevoServicio, nombre: e.target.value })} placeholder="Nombre del servicio" className="w-full p-3 rounded-xl border text-slate-900 font-bold" />
               </div>
-              <input type="number" value={nuevoServicio.precio_base} onChange={(e) => setNuevoServicio({...nuevoServicio, precio_base: e.target.value})} placeholder="Precio" className="w-full p-3 rounded-xl border text-slate-900 font-bold" />
+              <input type="number" value={nuevoServicio.precio_base} onChange={(e) => setNuevoServicio({ ...nuevoServicio, precio_base: e.target.value })} placeholder="Precio" className="w-full p-3 rounded-xl border text-slate-900 font-bold" />
               <button onClick={agregarServicio} className="md:col-span-3 bg-indigo-600 text-white py-3 rounded-xl font-black uppercase">Añadir</button>
             </div>
             <div className="max-h-60 overflow-y-auto space-y-3">
@@ -639,6 +849,115 @@ export default function AdminDashboard() {
                   </button>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TIPOS DE GASTO */}
+      {isTiposModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
+          <div className="bg-white w-full max-w-xl rounded-3xl p-8 shadow-2xl relative">
+            <button onClick={() => setIsTiposModalOpen(false)} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            <h2 className="text-xl font-black mb-6 uppercase italic text-slate-800">Tipos de Gasto</h2>
+            <div className="flex gap-2 mb-6">
+              <input
+                type="text"
+                value={nuevoTipoGasto}
+                onChange={(e) => setNuevoTipoGasto(e.target.value)}
+                placeholder="Nombre del tipo de gasto"
+                className="flex-1 p-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900 outline-none focus:border-orange-500"
+              />
+              <button
+                onClick={agregarTipoGasto}
+                className="bg-orange-600 text-white px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-orange-700 transition"
+              >
+                Añadir
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto space-y-2">
+              {tiposGasto.length === 0 ? (
+                <p className="text-center text-slate-400 text-xs font-bold uppercase tracking-widest py-8">Sin tipos de gasto</p>
+              ) : (
+                tiposGasto.map(t => (
+                  <div key={t.id} className="flex justify-between items-center p-3 border border-slate-200 rounded-xl hover:bg-slate-50 transition">
+                    <span className="font-black text-slate-800 text-sm uppercase">{t.nombre}</span>
+                    <button
+                      onClick={() => eliminarTipoGasto(t.id)}
+                      className="p-2 text-slate-300 hover:text-rose-500 transition"
+                    >
+                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL NUEVO GASTO */}
+      {isGastoModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
+          <div className="bg-white w-full max-w-xl rounded-3xl p-8 shadow-2xl relative">
+            <button onClick={() => setIsGastoModalOpen(false)} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            <h2 className="text-xl font-black mb-6 uppercase italic text-slate-800">Registrar Nuevo Gasto</h2>
+            <div className="space-y-4">
+              <div>
+                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Tipo de Gasto *</label>
+                <select
+                  value={formGasto.tipo_gasto_id}
+                  onChange={(e) => setFormGasto({ ...formGasto, tipo_gasto_id: e.target.value })}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-orange-500"
+                >
+                  <option value="">Selecciona tipo...</option>
+                  {tiposGasto.map(t => (
+                    <option key={t.id} value={t.id}>{t.nombre}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Cantidad ($) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={formGasto.cantidad}
+                    onChange={(e) => setFormGasto({ ...formGasto, cantidad: e.target.value })}
+                    placeholder="0.00"
+                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-orange-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Fecha de Pago *</label>
+                  <input
+                    type="date"
+                    value={formGasto.fecha_pago}
+                    onChange={(e) => setFormGasto({ ...formGasto, fecha_pago: e.target.value })}
+                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-orange-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Descripción</label>
+                <textarea
+                  value={formGasto.descripcion}
+                  onChange={(e) => setFormGasto({ ...formGasto, descripcion: e.target.value })}
+                  placeholder="Detalles del gasto..."
+                  rows={3}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-orange-500 resize-none"
+                />
+              </div>
+              <button
+                onClick={agregarGasto}
+                className="w-full bg-orange-600 text-white py-4 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-orange-700 transition-all shadow-lg mt-2"
+              >
+                Registrar Gasto
+              </button>
             </div>
           </div>
         </div>

@@ -6,6 +6,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import * as XLSX from 'xlsx'
 import Link from 'next/link'
 
+// --- INTERFACES ---
 interface Cliente {
   id: string;
   nombre: string;
@@ -44,7 +45,7 @@ interface Gasto {
   fecha_pago: string;
   descripcion: string | null;
   created_at: string;
-  tipos_gasto?: { nombre: string }[] | null;  // ✅ CORRECTO (es un array)
+  tipo_nombre?: string; // Campo para el nombre mapeado manualmente
 }
 
 export default function AdminDashboard() {
@@ -89,6 +90,14 @@ export default function AdminDashboard() {
   })
   const [isTiposModalOpen, setIsTiposModalOpen] = useState(false)
   const [isGastoModalOpen, setIsGastoModalOpen] = useState(false)
+  const [isEditGastoModalOpen, setIsEditGastoModalOpen] = useState(false)
+  const [gastoEditando, setGastoEditando] = useState<Gasto | null>(null)
+  const [formEditGasto, setFormEditGasto] = useState({
+    tipo_gasto_id: '',
+    cantidad: '',
+    fecha_pago: '',
+    descripcion: ''
+  })
 
   const supabase = createClient()
 
@@ -97,8 +106,7 @@ export default function AdminDashboard() {
     fetchData()
     fetchServicios()
     if (vistaActual === 'gastos') {
-      fetchTiposGasto()
-      fetchGastos()
+      cargarGastos()
     }
   }, [fechaInicio, fechaFin, vistaActual, filtroMesGastos, filtroTipoGasto])
 
@@ -244,16 +252,29 @@ export default function AdminDashboard() {
 
   const COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
 
-  // Funciones para módulo de gastos
+  // ============ FUNCIONES PARA MÓDULO DE GASTOS ============
+  
+  async function cargarGastos() {
+    // Primero cargar tipos, luego gastos
+    await fetchTiposGasto()
+    await fetchGastos()
+  }
+
   async function fetchTiposGasto() {
     const { data } = await supabase.from('tipos_gasto').select('*').order('nombre', { ascending: true })
     if (data) setTiposGasto(data)
   }
 
+  // ✅ FUNCIÓN CORREGIDA: Mapeo manual de tipos de gasto
   async function fetchGastos() {
+    // Asegurar que los tipos estén cargados antes de mapear
+    if (tiposGasto.length === 0) {
+      await fetchTiposGasto()
+    }
+
     let query = supabase
       .from('gastos')
-      .select('id, tipo_gasto_id, cantidad, fecha_pago, descripcion, created_at, tipos_gasto(nombre)')
+      .select('id, tipo_gasto_id, cantidad, fecha_pago, descripcion, created_at')
       .order('fecha_pago', { ascending: false })
 
     if (filtroMesGastos) {
@@ -266,7 +287,18 @@ export default function AdminDashboard() {
     }
 
     const { data } = await query
-    if (data) setGastos(data)
+
+    if (data) {
+      // ✅ Mapeo manual: buscar el nombre del tipo en el array tiposGasto
+      const gastosConNombre = data.map((g: any) => {
+        const tipoEncontrado = tiposGasto.find(t => t.id === g.tipo_gasto_id)
+        return {
+          ...g,
+          tipo_nombre: tipoEncontrado?.nombre || 'Sin tipo'
+        }
+      })
+      setGastos(gastosConNombre)
+    }
   }
 
   async function agregarTipoGasto() {
@@ -315,6 +347,41 @@ export default function AdminDashboard() {
     if (!error) {
       fetchGastos()
       fetchData()
+    }
+  }
+
+  const abrirEdicionGasto = (gasto: Gasto) => {
+    setGastoEditando(gasto)
+    setFormEditGasto({
+      tipo_gasto_id: gasto.tipo_gasto_id || '',
+      cantidad: String(gasto.cantidad),
+      fecha_pago: gasto.fecha_pago,
+      descripcion: gasto.descripcion || ''
+    })
+    setIsEditGastoModalOpen(true)
+  }
+
+  async function actualizarGasto() {
+    if (!gastoEditando) return
+    if (!formEditGasto.tipo_gasto_id || !formEditGasto.cantidad || !formEditGasto.fecha_pago) {
+      alert('Completa tipo de gasto, cantidad y fecha de pago')
+      return
+    }
+    const { error } = await supabase.from('gastos').update({
+      tipo_gasto_id: formEditGasto.tipo_gasto_id,
+      cantidad: parseFloat(formEditGasto.cantidad),
+      fecha_pago: formEditGasto.fecha_pago,
+      descripcion: formEditGasto.descripcion || null
+    }).eq('id', gastoEditando.id)
+
+    if (!error) {
+      setGastoEditando(null)
+      setFormEditGasto({ tipo_gasto_id: '', cantidad: '', fecha_pago: '', descripcion: '' })
+      setIsEditGastoModalOpen(false)
+      fetchGastos()
+      fetchData()
+    } else {
+      alert('Error al actualizar gasto: ' + error.message)
     }
   }
 
@@ -454,7 +521,7 @@ export default function AdminDashboard() {
                 <p className="text-[9px] font-black text-red-600 mt-1 uppercase tracking-wider">* Filtrando</p>
               )}
             </div>
-            {/* NUEVA TARJETA: Gastos del Mes */}
+            {/* Gastos del Mes */}
             <div
               onClick={() => {
                 setVistaActual('gastos')
@@ -542,8 +609,8 @@ export default function AdminDashboard() {
                     <option key={s.id} value={s.id}>{s.nombre}</option>
                   ))}
                 </select>
-                <input
-                  type="text" placeholder="Buscar cliente o asesor..."
+                <input 
+                  type="text" placeholder="Buscar cliente o asesor..." 
                   value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
                   className="w-full sm:w-72 px-5 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
                 />
@@ -578,7 +645,7 @@ export default function AdminDashboard() {
                     const esDeudorCliente = esDeudor(c);
                     return (
                       <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
-                        <tr
+                        <tr 
                           onClick={() => toggleExpansión(c.id)}
                           className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''} ${esDeudorCliente ? 'bg-red-50/20' : ''}`}
                         >
@@ -627,11 +694,11 @@ export default function AdminDashboard() {
                           </td>
                           <td className="px-8 py-5 text-center" onClick={(e) => e.stopPropagation()}>
                             {saldo > 0 && (
-                              <a
-                                href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${saldo}.`)}`}
+                              <a 
+                                href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${saldo}.`)}`} 
                                 target="_blank" className="inline-flex p-2.5 bg-green-50 text-green-600 rounded-xl hover:bg-green-600 hover:text-white transition-all"
                               >
-                                <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z" /></svg>
+                                <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
                               </a>
                             )}
                           </td>
@@ -766,11 +833,11 @@ export default function AdminDashboard() {
               <table className="w-full text-left table-fixed min-w-[700px]">
                 <thead className="bg-slate-50/50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
                   <tr>
-                    <th className="px-6 py-4 w-[25%]">Fecha</th>
-                    <th className="px-6 py-4 w-[25%]">Tipo</th>
+                    <th className="px-6 py-4 w-[20%]">Fecha</th>
+                    <th className="px-6 py-4 w-[20%]">Tipo</th>
                     <th className="px-6 py-4 w-[25%]">Descripción</th>
                     <th className="px-6 py-4 text-right w-[15%]">Cantidad</th>
-                    <th className="px-6 py-4 text-center w-[10%]">Acción</th>
+                    <th className="px-6 py-4 text-center w-[20%]">Acciones</th>
                   </tr>
                 </thead>
                 {gastos.length === 0 ? (
@@ -790,9 +857,10 @@ export default function AdminDashboard() {
                             {new Date(g.fecha_pago).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}
                           </span>
                         </td>
+                        {/* ✅ CORREGIDO: Usar g.tipo_nombre en lugar de g.tipos_gasto?.[0]?.nombre */}
                         <td className="px-6 py-4">
                           <span className="inline-block bg-purple-50 text-purple-700 px-2 py-1 rounded-md text-[10px] font-black uppercase tracking-wider">
-                            {g.tipos_gasto?.[0]?.nombre || 'Sin tipo'}
+                            {g.tipo_nombre || 'Sin tipo'}
                           </span>
                         </td>
                         <td className="px-6 py-4">
@@ -801,16 +869,27 @@ export default function AdminDashboard() {
                         <td className="px-6 py-4 text-right">
                           <span className="font-black text-orange-600 text-sm">${Number(g.cantidad).toLocaleString()}</span>
                         </td>
-                        <td className="px-6 py-4 text-center">
-                          <button
-                            onClick={() => eliminarGasto(g.id)}
-                            className="p-2 text-slate-400 hover:text-rose-600 transition"
-                            title="Eliminar gasto"
-                          >
-                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                            </svg>
-                          </button>
+                        <td className="px-6 py-4">
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              onClick={() => abrirEdicionGasto(g)}
+                              className="p-2 text-slate-400 hover:text-indigo-600 transition bg-indigo-50 rounded-lg hover:bg-indigo-100"
+                              title="Editar gasto"
+                            >
+                              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                              </svg>
+                            </button>
+                            <button
+                              onClick={() => eliminarGasto(g.id)}
+                              className="p-2 text-slate-400 hover:text-rose-600 transition bg-rose-50 rounded-lg hover:bg-rose-100"
+                              title="Eliminar gasto"
+                            >
+                              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                              </svg>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -958,6 +1037,88 @@ export default function AdminDashboard() {
               >
                 Registrar Gasto
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDITAR GASTO */}
+      {isEditGastoModalOpen && gastoEditando && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
+          <div className="bg-white w-full max-w-xl rounded-3xl p-8 shadow-2xl relative">
+            <button onClick={() => {
+              setIsEditGastoModalOpen(false)
+              setGastoEditando(null)
+            }} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            <h2 className="text-xl font-black mb-2 uppercase italic text-slate-800">Editar Gasto</h2>
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-6">
+              Modificando gasto del {new Date(gastoEditando.fecha_pago).toLocaleDateString('es-MX', { day: '2-digit', month: 'long', year: 'numeric' })}
+            </p>
+            <div className="space-y-4">
+              <div>
+                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Tipo de Gasto *</label>
+                <select
+                  value={formEditGasto.tipo_gasto_id}
+                  onChange={(e) => setFormEditGasto({ ...formEditGasto, tipo_gasto_id: e.target.value })}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-orange-500"
+                >
+                  <option value="">Selecciona tipo...</option>
+                  {tiposGasto.map(t => (
+                    <option key={t.id} value={t.id}>{t.nombre}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Cantidad ($) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={formEditGasto.cantidad}
+                    onChange={(e) => setFormEditGasto({ ...formEditGasto, cantidad: e.target.value })}
+                    placeholder="0.00"
+                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-orange-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Fecha de Pago *</label>
+                  <input
+                    type="date"
+                    value={formEditGasto.fecha_pago}
+                    onChange={(e) => setFormEditGasto({ ...formEditGasto, fecha_pago: e.target.value })}
+                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-orange-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Descripción</label>
+                <textarea
+                  value={formEditGasto.descripcion}
+                  onChange={(e) => setFormEditGasto({ ...formEditGasto, descripcion: e.target.value })}
+                  placeholder="Detalles del gasto..."
+                  rows={3}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-orange-500 resize-none"
+                />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={() => {
+                    setIsEditGastoModalOpen(false)
+                    setGastoEditando(null)
+                  }}
+                  className="flex-1 bg-slate-200 text-slate-700 py-4 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-slate-300 transition-all"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={actualizarGasto}
+                  className="flex-1 bg-orange-600 text-white py-4 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-orange-700 transition-all shadow-lg"
+                >
+                  Guardar Cambios
+                </button>
+              </div>
             </div>
           </div>
         </div>

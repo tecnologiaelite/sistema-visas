@@ -451,13 +451,12 @@ export default function AdminDashboard() {
           {/* KPIS */}
           <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3 md:gap-4">
             {/* Filtro Rango Fechas con botón Limpiar */}
-            <div 
+            <div
               onClick={() => { if (hayFiltroFechas) { setFechaInicio(''); setFechaFin(''); } }}
-              className={`bg-white p-4 md:p-5 rounded-2xl shadow-sm justify-center min-w-0 flex flex-col gap-2 transition-all cursor-pointer ${
-                hayFiltroFechas 
-                  ? 'border-2 border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50' 
+              className={`bg-white p-4 md:p-5 rounded-2xl shadow-sm justify-center min-w-0 flex flex-col gap-2 transition-all cursor-pointer ${hayFiltroFechas
+                  ? 'border-2 border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50'
                   : 'border-2 border-slate-100'
-              }`}
+                }`}
             >
               <div className="flex items-center justify-between">
                 <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
@@ -677,8 +676,8 @@ export default function AdminDashboard() {
                     <option key={s.id} value={s.id}>{s.nombre}</option>
                   ))}
                 </select>
-                <input 
-                  type="text" placeholder="Buscar cliente o asesor..." 
+                <input
+                  type="text" placeholder="Buscar cliente o asesor..."
                   value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
                   className="w-full sm:w-72 px-5 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
                 />
@@ -715,7 +714,7 @@ export default function AdminDashboard() {
                     const esDeudorCliente = esDeudor(c);
                     return (
                       <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
-                        <tr 
+                        <tr
                           onClick={() => toggleExpansión(c.id)}
                           className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''} ${esDeudorCliente ? 'bg-red-50/20' : ''}`}
                         >
@@ -764,11 +763,11 @@ export default function AdminDashboard() {
                           </td>
                           <td className="px-6 py-5 text-center" onClick={(e) => e.stopPropagation()}>
                             {saldo > 0 && (
-                              <a 
-                                href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${saldo}.`)}`} 
+                              <a
+                                href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${saldo}.`)}`}
                                 target="_blank" className="inline-flex p-2.5 bg-green-50 text-green-600 rounded-xl hover:bg-green-600 hover:text-white transition-all"
                               >
-                                <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
+                                <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z" /></svg>
                               </a>
                             )}
                           </td>
@@ -1206,7 +1205,7 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* ✅ NUEVO: MODAL DE HISTORIAL DE ABONOS */}
+      {/* MODAL DE HISTORIAL DE ABONOS */}
       {isAbonosModalOpen && clienteAbonos && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
           <div className="bg-white w-full max-w-3xl rounded-3xl p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
@@ -1217,7 +1216,7 @@ export default function AdminDashboard() {
             }} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
               <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
-            
+
             <div className="mb-6">
               <h2 className="text-2xl font-black mb-2 uppercase italic text-slate-800">Historial de Abonos</h2>
               <p className="text-sm font-bold text-slate-600">Cliente: <span className="text-indigo-600">{clienteAbonos.nombre}</span></p>
@@ -1252,10 +1251,11 @@ export default function AdminDashboard() {
                       </div>
                       <div>
                         <p className="font-black text-slate-800 text-sm">Folio: {abono.folio}</p>
-                        <p className="text-xs text-slate-500 font-bold">
-                          {new Date(abono.created_at).toLocaleDateString('es-MX', { 
-                            day: '2-digit', 
-                            month: 'short', 
+                        {/* ✅ NUEVO: Fecha del abono */}
+                        <p className="text-xs text-indigo-600 font-bold mt-0.5">
+                          📅 {new Date(abono.created_at).toLocaleDateString('es-MX', {
+                            day: '2-digit',
+                            month: 'long',
                             year: 'numeric',
                             hour: '2-digit',
                             minute: '2-digit'

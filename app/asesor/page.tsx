@@ -5,6 +5,7 @@ import { getSession } from '@/utils/auth';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import ModalAltaAsesor from '@/components/ModalAltaAsesor';
+import SearchInput from '@/components/SearchInput';
 
 interface AsesorPageProps {
   searchParams: Promise<{ q?: string; falta_cita?: string }>;
@@ -13,11 +14,11 @@ interface AsesorPageProps {
 // Función helper para detectar si un cliente tiene falta de cita
 function tieneFaltaDeCita(c: any): boolean {
   const nombreServicio = (c.servicios_config?.nombre || '').toLowerCase();
-  const esVisa = nombreServicio.includes('visa') || 
-                 nombreServicio.includes('primera vez') || 
-                 nombreServicio.includes('renovación') || 
-                 nombreServicio === '' || 
-                 !c.servicios_config;
+  const esVisa = nombreServicio.includes('visa') ||
+    nombreServicio.includes('primera vez') ||
+    nombreServicio.includes('renovación') ||
+    nombreServicio === '' ||
+    !c.servicios_config;
   return esVisa && (!c.fecha_cas || !c.fecha_consulado);
 }
 
@@ -25,7 +26,7 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
   const sParams = await searchParams;
   const searchTerm = sParams.q || '';
   const filtroFaltaCita = sParams.falta_cita === 'true';
-  
+
   const session = await getSession();
   if (!session || session.rol !== 'asesor') {
     redirect('/login');
@@ -58,41 +59,107 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
   const clientesEnProceso = clientes?.filter(c => c.estado_visa === 'Proceso').length || 0;
 
   // 4. Filtrar clientes si el filtro de falta de cita está activo
-  const clientesFiltrados = filtroFaltaCita 
-    ? clientes?.filter(c => tieneFaltaDeCita(c)) 
+  const clientesFiltrados = filtroFaltaCita
+    ? clientes?.filter(c => tieneFaltaDeCita(c))
     : clientes;
 
   // 5. Server Action: Crear Cliente
+  // 5. Server Action: Crear Cliente (CON SERVICIOS Y FAMILIARES)
   async function crearCliente(formData: FormData) {
     'use server'
     const supabase = await createClient();
     try {
       const costoTotal = parseFloat(formData.get('costo_total') as string) || 0;
       const edadInput = formData.get('edad') as string;
+
+      // Crear el cliente titular
       const nuevoCliente = {
         nombre: (formData.get('nombre') as string).toUpperCase().trim(),
         telefono: (formData.get('telefono') as string || '').replace(/\s+/g, ''),
         correo: formData.get('correo') as string || null,
         edad: edadInput ? parseInt(edadInput) : null,
         sexo: formData.get('sexo') as string || null,
-        tipo_servicio_id: formData.get('tipo_servicio_id') ? parseInt(formData.get('tipo_servicio_id') as string) : null,
         costo_total: costoTotal,
         total_pagado: 0,
-        fecha_cas: formData.get('fecha_cas') as string || null,
-        fecha_consulado: formData.get('fecha_consulado') as string || null,
         estado_visa: 'Proceso',
         notas: formData.get('notas') ? (formData.get('notas') as string).toUpperCase().trim() : '',
         agente_id: session.id,
       };
-      const { error } = await supabase.from('clientes').insert([nuevoCliente]);
-      if (error) {
-        console.error("Error detallado de Supabase:", error);
-        throw error;
+
+      const { data: clienteData, error: errorCliente } = await supabase
+        .from('clientes')
+        .insert([nuevoCliente])
+        .select('id')
+        .single();
+
+      if (errorCliente || !clienteData) {
+        console.error("Error al crear cliente:", errorCliente);
+        throw errorCliente || new Error("No se pudo crear el cliente");
       }
+
+      const clienteId = clienteData.id;
+
+      // Procesar servicios múltiples
+      const serviciosJson = formData.get('servicios_json') as string;
+      if (serviciosJson) {
+        try {
+          const servicios = JSON.parse(serviciosJson);
+          if (servicios.length > 0) {
+            const serviciosConCliente = servicios
+              .filter((s: any) => s.servicio_id)
+              .map((s: any) => ({
+                cliente_id: clienteId,
+                servicio_id: parseInt(s.servicio_id),
+                fecha_cas: s.fecha_cas || null,
+                fecha_consulado: s.fecha_consulado || null,
+                no_aplica_cas: s.no_aplica_cas || false,
+                no_aplica_consulado: s.no_aplica_consulado || false
+              }));
+
+            if (serviciosConCliente.length > 0) {
+              const { error: errorServicios } = await supabase
+                .from('cliente_servicios')
+                .insert(serviciosConCliente);
+              if (errorServicios) console.error("Error servicios:", errorServicios);
+            }
+          }
+        } catch (e) {
+          console.error("Error al procesar servicios:", e);
+        }
+      }
+
+      // Procesar familiares
+      const familiaresJson = formData.get('familiares_json') as string;
+      if (familiaresJson) {
+        try {
+          const familiares = JSON.parse(familiaresJson);
+          if (familiares.length > 0) {
+            const familiaresConCliente = familiares
+              .filter((f: any) => f.nombre && f.nombre.trim())
+              .map((f: any) => ({
+                cliente_id: clienteId,
+                nombre: f.nombre.toUpperCase().trim(),
+                parentesco: f.parentesco ? f.parentesco.toUpperCase().trim() : null,
+                edad: f.edad ? parseInt(f.edad) : null,
+                sexo: f.sexo || null
+              }));
+
+            if (familiaresConCliente.length > 0) {
+              const { error: errorFamiliares } = await supabase
+                .from('cliente_familiares')
+                .insert(familiaresConCliente);
+              if (errorFamiliares) console.error("Error familiares:", errorFamiliares);
+            }
+          }
+        } catch (e) {
+          console.error("Error al procesar familiares:", e);
+        }
+      }
+
       revalidatePath('/asesor');
       return { success: true };
     } catch (err: any) {
-      console.error("Error al recepcionar cliente desde panel asesor:", err);
+      console.error("Error al crear cliente:", err);
       return { success: false, error: err.message || "Error interno del servidor" };
     }
   }
@@ -130,36 +197,12 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
             </div>
           </div>
           <div className="w-full md:w-auto flex flex-col sm:flex-row gap-3 items-center">
-            <ModalAltaAsesor 
-              servicios={servicios} 
-              action={crearCliente} 
+            <ModalAltaAsesor
+              servicios={servicios}
+              action={crearCliente}
             />
-            <div className="w-full md:w-80 relative">
-              <input 
-                id="buscador-input"
-                type="text"
-                placeholder="Buscar por nombre o cel..."
-                defaultValue={searchTerm}
-                className="w-full border-2 border-slate-100 pl-11 pr-4 py-4 rounded-2xl shadow-sm focus:border-indigo-500 outline-none bg-white font-bold text-sm transition-all"
-              />
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-slate-300 absolute left-4 top-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-              <script dangerouslySetInnerHTML={{ __html: `
-                document.getElementById('buscador-input').addEventListener('input', function(e) {
-                  const val = e.target.value;
-                  const url = new URL(window.location.href);
-                  if (val) { url.searchParams.set('q', val); } else { url.searchParams.delete('q'); }
-                  window.history.replaceState({}, '', url);
-                  const link = document.createElement('a');
-                  link.href = url.pathname + url.search;
-                  link.setAttribute('data-discover', 'true');
-                  document.body.appendChild(link);
-                  link.click();
-                  link.remove();
-                  e.target.focus();
-                });
-              `}} />
+            <div className="w-full md:w-80">
+              <SearchInput defaultValue={searchTerm} />
             </div>
           </div>
         </header>
@@ -167,7 +210,7 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
         {/* NUEVO: PANEL DE ESTADÍSTICAS RÁPIDAS CON FILTRO DE FALTA DE CITA */}
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
           {/* Total de clientes */}
-          <a 
+          <a
             href="/asesor"
             className="bg-white p-5 rounded-2xl border-2 border-slate-100 shadow-sm hover:border-indigo-300 transition-all flex items-center justify-between group"
           >
@@ -196,13 +239,12 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
           </div>
 
           {/* NUEVO: Falta Cita - CLICKEABLE */}
-          <a 
+          <a
             href={filtroFaltaCita ? "/asesor" : "/asesor?falta_cita=true"}
-            className={`p-5 rounded-2xl border-2 shadow-sm flex items-center justify-between transition-all ${
-              filtroFaltaCita 
-                ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-300' 
-                : 'bg-white border-slate-100 hover:border-amber-300'
-            }`}
+            className={`p-5 rounded-2xl border-2 shadow-sm flex items-center justify-between transition-all ${filtroFaltaCita
+              ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-300'
+              : 'bg-white border-slate-100 hover:border-amber-300'
+              }`}
           >
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Falta Cita</p>
@@ -256,13 +298,12 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
               const pagado = c.total_pagado || 0;
               const saldoPendiente = costo - pagado;
               const faltaCita = tieneFaltaDeCita(c);
-              
+
               return (
-                <div 
-                  key={c.id} 
-                  className={`bg-white border-2 rounded-[2.5rem] shadow-xl shadow-slate-200/40 overflow-hidden transition-all ${
-                    faltaCita ? 'border-amber-300 ring-2 ring-amber-100' : 'border-slate-50'
-                  }`}
+                <div
+                  key={c.id}
+                  className={`bg-white border-2 rounded-[2.5rem] shadow-xl shadow-slate-200/40 overflow-hidden transition-all ${faltaCita ? 'border-amber-300 ring-2 ring-amber-100' : 'border-slate-50'
+                    }`}
                 >
                   <form action={actualizarTramite} className="grid grid-cols-1 lg:grid-cols-12">
                     <div className="lg:col-span-4 p-8 bg-slate-50/50 border-r-2 border-slate-50">
@@ -271,12 +312,12 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
                           {(c.servicios_config as any)?.nombre || 'VISA'}
                         </span>
                         <a href={`https://wa.me/${c.telefono}?text=Hola ${c.nombre}, le atiende su asesor ${session.nombre}.`} target="_blank" rel="noopener noreferrer" className="p-2 bg-emerald-50 text-emerald-600 rounded-xl hover:bg-emerald-600 hover:text-white transition-all shadow-sm">
-                          <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
+                          <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.438 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z" /></svg>
                         </a>
                       </div>
                       <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tighter mb-1 leading-tight italic">{c.nombre}</h2>
                       <p className="text-slate-400 font-bold text-sm mb-4">{c.telefono}</p>
-                      
+
                       {/* NUEVO: BADGE DE FALTA DE CITA */}
                       {faltaCita && (
                         <div className="mb-4 inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-100 text-amber-800 text-[10px] font-black uppercase tracking-wider rounded-full border border-amber-300 animate-pulse">

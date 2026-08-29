@@ -107,7 +107,7 @@ export default function AdminDashboard() {
     descripcion: ''
   })
 
-  // NUEVO: Estados para historial de abonos
+  // Estados para historial de abonos
   const [isAbonosModalOpen, setIsAbonosModalOpen] = useState(false)
   const [abonosCliente, setAbonosCliente] = useState<Abono[]>([])
   const [clienteAbonos, setClienteAbonos] = useState<Cliente | null>(null)
@@ -265,6 +265,20 @@ export default function AdminDashboard() {
     setClienteExpandido(clienteExpandido === id ? null : id)
   }
 
+  // ✅ NUEVA FUNCIÓN: Formatear fecha de alta
+  const formatearFecha = (fecha: string) => {
+    if (!fecha) return '—'
+    try {
+      return new Date(fecha).toLocaleDateString('es-MX', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      })
+    } catch {
+      return '—'
+    }
+  }
+
   const COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
 
   // ============ FUNCIONES PARA MÓDULO DE GASTOS ============
@@ -390,20 +404,18 @@ export default function AdminDashboard() {
     }
   }
 
-  // ============ NUEVA FUNCIÓN: Cargar abonos del cliente ============
+  // ============ FUNCIÓN: Cargar abonos del cliente ============
   async function cargarAbonosCliente(cliente: Cliente) {
     const { data, error } = await supabase
       .from('abonos')
       .select('*')
       .eq('cliente_id', cliente.id)
       .order('created_at', { ascending: false })
-
     if (error) {
       console.error("Error al cargar abonos:", error)
       alert('Error al cargar el historial de abonos')
       return
     }
-
     setAbonosCliente(data || [])
     setClienteAbonos(cliente)
     setIsAbonosModalOpen(true)
@@ -450,7 +462,7 @@ export default function AdminDashboard() {
         <>
           {/* KPIS */}
           <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3 md:gap-4">
-            {/* Filtro Rango Fechas con botón Limpiar */}
+            {/* Filtro Rango Fechas */}
             <div
               onClick={() => { if (hayFiltroFechas) { setFechaInicio(''); setFechaFin(''); } }}
               className={`bg-white p-4 md:p-5 rounded-2xl shadow-sm justify-center min-w-0 flex flex-col gap-2 transition-all cursor-pointer ${hayFiltroFechas
@@ -490,7 +502,6 @@ export default function AdminDashboard() {
                 </div>
               )}
             </div>
-
             {/* Expedientes */}
             <div
               onClick={() => {
@@ -505,7 +516,6 @@ export default function AdminDashboard() {
                 <p className="text-[9px] font-black text-indigo-600 mt-1 uppercase tracking-wider">* Todos</p>
               )}
             </div>
-
             {/* Caja */}
             <div
               onClick={() => {
@@ -524,7 +534,6 @@ export default function AdminDashboard() {
                 <p className="text-[9px] font-black text-emerald-600 mt-1 uppercase tracking-wider">* Filtrando</p>
               )}
             </div>
-
             {/* Pendiente */}
             <div
               onClick={() => {
@@ -543,7 +552,6 @@ export default function AdminDashboard() {
                 <p className="text-[9px] font-black text-rose-600 mt-1 uppercase tracking-wider">* Filtrando</p>
               )}
             </div>
-
             {/* Falta Cita */}
             <div
               onClick={() => {
@@ -562,7 +570,6 @@ export default function AdminDashboard() {
                 <p className="text-[9px] font-black text-amber-600 mt-1 uppercase tracking-wider">* Filtrando</p>
               )}
             </div>
-
             {/* Deudores */}
             <div
               onClick={() => {
@@ -582,7 +589,6 @@ export default function AdminDashboard() {
                 <p className="text-[9px] font-black text-red-600 mt-1 uppercase tracking-wider">* Filtrando</p>
               )}
             </div>
-
             {/* Gastos del Mes */}
             <div
               onClick={() => {
@@ -646,7 +652,7 @@ export default function AdminDashboard() {
                   {asesorFiltro && <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Asesor: {asesorFiltro}</span>}
                   {mostrarSoloConPago && <span className="inline-block bg-emerald-100 text-emerald-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">✓ Con pagos</span>}
                   {mostrarSoloPendientes && <span className="inline-block bg-rose-100 text-rose-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Solo pendientes</span>}
-                  {mostrarSoloFaltaCita && <span className="inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">⚠️ Falta cita</span>}
+                  {mostrarSoloFaltaCita && <span className="inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">️ Falta cita</span>}
                   {servicioFiltro && (
                     <span className="inline-block bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
                       Servicio: {servicios.find(s => s.id === servicioFiltro)?.nombre || 'Desconocido'}
@@ -684,22 +690,23 @@ export default function AdminDashboard() {
               </div>
             </div>
             <div className="overflow-x-auto">
-              {/* ✅ TABLA CON 6 COLUMNAS INCLUYENDO ACCIONES */}
-              <table className="w-full text-left table-fixed min-w-[1000px]">
+              {/* ✅ TABLA CON 7 COLUMNAS INCLUYENDO FECHA DE INICIO */}
+              <table className="w-full text-left table-fixed min-w-[1100px]">
                 <thead className="bg-slate-50/50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
                   <tr>
-                    <th className="px-6 py-5 w-[22%]">Cliente</th>
-                    <th className="px-6 py-5 w-[18%]">Asesor / Servicio</th>
-                    <th className="px-6 py-5 w-[18%]">Estado / Cita</th>
-                    <th className="px-6 py-5 text-right w-[14%]">Saldo</th>
-                    <th className="px-6 py-5 text-center w-[10%]">WhatsApp</th>
-                    <th className="px-6 py-5 text-center w-[18%]">Acciones</th>
+                    <th className="px-5 py-5 w-[20%]">Cliente</th>
+                    <th className="px-5 py-5 w-[16%]">Asesor / Servicio</th>
+                    <th className="px-5 py-5 w-[14%]">Estado / Cita</th>
+                    <th className="px-5 py-5 w-[10%]">Saldo</th>
+                    <th className="px-5 py-5 text-center w-[8%]">WhatsApp</th>
+                    <th className="px-5 py-5 text-center w-[12%]">Acciones</th>
+                    <th className="px-5 py-5 text-center w-[10%]">Fecha de Inicio</th>
                   </tr>
                 </thead>
                 {clientesFiltrados.length === 0 ? (
                   <tbody>
                     <tr>
-                      <td colSpan={6} className="px-8 py-12 text-center text-slate-400 font-bold text-xs uppercase tracking-widest">
+                      <td colSpan={7} className="px-8 py-12 text-center text-slate-400 font-bold text-xs uppercase tracking-widest">
                         No hay clientes que coincidan con el filtro actual
                       </td>
                     </tr>
@@ -718,7 +725,7 @@ export default function AdminDashboard() {
                           onClick={() => toggleExpansión(c.id)}
                           className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''} ${esDeudorCliente ? 'bg-red-50/20' : ''}`}
                         >
-                          <td className="px-6 py-5">
+                          <td className="px-5 py-4">
                             <div className="flex flex-col">
                               <div className="flex items-center gap-2">
                                 <span className="font-black text-slate-800 uppercase text-xs tracking-tight">{c.nombre}</span>
@@ -731,7 +738,7 @@ export default function AdminDashboard() {
                               <span className="text-[10px] text-slate-400 font-bold mt-0.5">{c.telefono}</span>
                             </div>
                           </td>
-                          <td className="px-6 py-5">
+                          <td className="px-5 py-4">
                             <div className="flex flex-col gap-1">
                               <span className="font-bold text-slate-600 text-xs">{c.usuarios?.nombre || 'Sin asignar'}</span>
                               <span className="text-[10px] font-black text-purple-600 uppercase tracking-tight bg-purple-50 px-2 py-0.5 rounded-md w-fit">
@@ -739,7 +746,7 @@ export default function AdminDashboard() {
                               </span>
                             </div>
                           </td>
-                          <td className="px-6 py-5">
+                          <td className="px-5 py-4">
                             <div className="flex flex-col gap-1">
                               <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase inline-block w-fit ${esCompleto ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
                                 {esCompleto ? 'Liquidado' : 'Pendiente'}
@@ -752,7 +759,7 @@ export default function AdminDashboard() {
                               )}
                             </div>
                           </td>
-                          <td className="px-6 py-5 text-right font-bold text-xs text-slate-600">
+                          <td className="px-5 py-4 text-right font-bold text-xs text-slate-600">
                             <div className="flex flex-col justify-end">
                               <div>Total: <span className="text-slate-900 font-black">${costo.toLocaleString()}</span></div>
                               <div className="text-[10px] text-slate-400 font-medium">Pagado: ${pagado.toLocaleString()}</div>
@@ -761,7 +768,7 @@ export default function AdminDashboard() {
                               </div>
                             </div>
                           </td>
-                          <td className="px-6 py-5 text-center" onClick={(e) => e.stopPropagation()}>
+                          <td className="px-5 py-4 text-center" onClick={(e) => e.stopPropagation()}>
                             {saldo > 0 && (
                               <a
                                 href={`https://wa.me/${c.telefono}?text=${encodeURIComponent(`Hola ${c.nombre}, te recordamos tu saldo pendiente de $${saldo}.`)}`}
@@ -771,8 +778,8 @@ export default function AdminDashboard() {
                               </a>
                             )}
                           </td>
-                          {/* ✅ NUEVA COLUMNA: ACCIONES CON BOTÓN ABONOS */}
-                          <td className="px-6 py-5 text-center" onClick={(e) => e.stopPropagation()}>
+                          {/* COLUMNA ACCIONES */}
+                          <td className="px-5 py-4 text-center" onClick={(e) => e.stopPropagation()}>
                             <button
                               onClick={() => cargarAbonosCliente(c)}
                               className="inline-flex items-center gap-1 px-3 py-2 bg-indigo-50 text-indigo-700 rounded-xl hover:bg-indigo-600 hover:text-white transition-all text-[10px] font-black uppercase tracking-wider"
@@ -784,11 +791,22 @@ export default function AdminDashboard() {
                               Abonos
                             </button>
                           </td>
+                          {/* ✅ NUEVA COLUMNA: FECHA DE INICIO */}
+                          <td className="px-5 py-4 text-center">
+                            <div className="inline-flex flex-col items-center bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                              <svg className="h-4 w-4 text-indigo-500 mb-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                              </svg>
+                              <span className="text-[10px] font-black text-slate-700 uppercase tracking-wide">
+                                {formatearFecha(c.fecha_registro)}
+                              </span>
+                            </div>
+                          </td>
                         </tr>
                         {clienteExpandido === c.id && (
                           <tr className="bg-slate-50/50">
-                            {/* ✅ colSpan ajustado a 6 */}
-                            <td colSpan={6} className="px-8 py-6 border-l-4 border-indigo-600">
+                            {/* ✅ colSpan ajustado a 7 */}
+                            <td colSpan={7} className="px-8 py-6 border-l-4 border-indigo-600">
                               <div className="grid grid-cols-1 md:grid-cols-12 gap-6 text-slate-800">
                                 <div className="md:col-span-4 space-y-4">
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
@@ -810,7 +828,7 @@ export default function AdminDashboard() {
                                     </div>
                                     <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_consulado ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
                                       <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
-                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '️ Sin asignar'}</span>
+                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '⚠️ Sin asignar'}</span>
                                     </div>
                                   </div>
                                 </div>
@@ -1216,7 +1234,6 @@ export default function AdminDashboard() {
             }} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
               <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
-
             <div className="mb-6">
               <h2 className="text-2xl font-black mb-2 uppercase italic text-slate-800">Historial de Abonos</h2>
               <p className="text-sm font-bold text-slate-600">Cliente: <span className="text-indigo-600">{clienteAbonos.nombre}</span></p>
@@ -1231,7 +1248,6 @@ export default function AdminDashboard() {
                 </div>
               </div>
             </div>
-
             {abonosCliente.length === 0 ? (
               <div className="text-center py-12">
                 <svg className="h-16 w-16 mx-auto text-slate-300 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1251,7 +1267,6 @@ export default function AdminDashboard() {
                       </div>
                       <div>
                         <p className="font-black text-slate-800 text-sm">Folio: {abono.folio}</p>
-                        {/* ✅ NUEVO: Fecha del abono */}
                         <p className="text-xs text-indigo-600 font-bold mt-0.5">
                           📅 {new Date(abono.created_at).toLocaleDateString('es-MX', {
                             day: '2-digit',
@@ -1273,7 +1288,6 @@ export default function AdminDashboard() {
                 ))}
               </div>
             )}
-
             <div className="mt-6 pt-6 border-t border-slate-200">
               <button
                 onClick={() => {

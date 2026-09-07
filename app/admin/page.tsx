@@ -23,6 +23,9 @@ interface Cliente {
   observaciones_seguimiento?: string;
   servicios_config?: { nombre: string } | null;
   usuarios?: { nombre: string } | null;
+  cliente_servicios?: Array<{
+    servicios_config?: { nombre: string } | null;
+  }>;
 }
 interface Servicio {
   id: number;
@@ -132,13 +135,35 @@ export default function AdminDashboard() {
     const pageSize = 1000
     let hasMore = true
     while (hasMore) {
+      // ✅ CONSULTA CORREGIDA: Incluir cliente_servicios con servicios_config
       let query = supabase
         .from('clientes')
-        .select(`id, nombre, telefono, tipo_servicio_id, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
+        .select(`
+          id, 
+          nombre, 
+          telefono, 
+          tipo_servicio_id, 
+          costo_total, 
+          total_pagado, 
+          saldo_pendiente, 
+          fecha_registro, 
+          estado_visa, 
+          fecha_cas, 
+          fecha_consulado, 
+          notas, 
+          observaciones_seguimiento, 
+          usuarios(nombre),
+          cliente_servicios(
+            servicio_id,
+            servicios_config(nombre)
+          )
+        `)
         .range(page * pageSize, (page + 1) * pageSize - 1)
+      
       if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
       if (fechaFin) query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
       query = query.order('fecha_registro', { ascending: false })
+      
       const { data, error } = await query
       if (error) {
         console.error("Error al traer clientes filtrados:", error)
@@ -167,7 +192,6 @@ export default function AdminDashboard() {
       const esVisa = nombreServicio.includes('visa') || nombreServicio.includes('primera vez') || nombreServicio.includes('renovación') || nombreServicio === ''
       return esVisa && (!c.fecha_cas || !c.fecha_consulado)
     }).length
-
     const mesActual = new Date().toISOString().slice(0, 7)
     const { data: gastosData } = await supabase
       .from('gastos')
@@ -175,7 +199,6 @@ export default function AdminDashboard() {
       .gte('fecha_pago', `${mesActual}-01`)
       .lte('fecha_pago', `${mesActual}-31`)
     const totalGastos = gastosData?.reduce((acc, g: any) => acc + (Number(g.cantidad) || 0), 0) || 0
-
     setTotals({
       clientes: listaClientes.length,
       recaudado: rec,
@@ -263,6 +286,19 @@ export default function AdminDashboard() {
 
   const toggleExpansión = (id: string) => {
     setClienteExpandido(clienteExpandido === id ? null : id)
+  }
+
+  // ✅ NUEVA FUNCIÓN: Obtener nombre del servicio
+  const obtenerNombreServicio = (c: Cliente): string => {
+    // Primero intentar desde cliente_servicios
+    if (c.cliente_servicios && c.cliente_servicios.length > 0) {
+      const primerServicio = c.cliente_servicios[0];
+      if (primerServicio.servicios_config?.nombre) {
+        return primerServicio.servicios_config.nombre;
+      }
+    }
+    // Fallback a servicios_config directo
+    return c.servicios_config?.nombre || 'Sin servicio';
   }
 
   // ✅ NUEVA FUNCIÓN: Formatear fecha de alta
@@ -466,8 +502,8 @@ export default function AdminDashboard() {
             <div
               onClick={() => { if (hayFiltroFechas) { setFechaInicio(''); setFechaFin(''); } }}
               className={`bg-white p-4 md:p-5 rounded-2xl shadow-sm justify-center min-w-0 flex flex-col gap-2 transition-all cursor-pointer ${hayFiltroFechas
-                  ? 'border-2 border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50'
-                  : 'border-2 border-slate-100'
+                ? 'border-2 border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50'
+                : 'border-2 border-slate-100'
                 }`}
             >
               <div className="flex items-center justify-between">
@@ -652,7 +688,7 @@ export default function AdminDashboard() {
                   {asesorFiltro && <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Asesor: {asesorFiltro}</span>}
                   {mostrarSoloConPago && <span className="inline-block bg-emerald-100 text-emerald-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">✓ Con pagos</span>}
                   {mostrarSoloPendientes && <span className="inline-block bg-rose-100 text-rose-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Solo pendientes</span>}
-                  {mostrarSoloFaltaCita && <span className="inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">️ Falta cita</span>}
+                  {mostrarSoloFaltaCita && <span className="inline-block bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">⚠️ Falta cita</span>}
                   {servicioFiltro && (
                     <span className="inline-block bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
                       Servicio: {servicios.find(s => s.id === servicioFiltro)?.nombre || 'Desconocido'}
@@ -665,7 +701,7 @@ export default function AdminDashboard() {
                   )}
                   {hayFiltroFechas && (
                     <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                      📅 {fechaInicio || 'Inicio'} → {fechaFin || 'Hoy'}
+                       {fechaInicio || 'Inicio'} → {fechaFin || 'Hoy'}
                     </span>
                   )}
                 </h3>
@@ -719,6 +755,8 @@ export default function AdminDashboard() {
                     const saldo = Number(c.saldo_pendiente) || 0;
                     const esCompleto = saldo <= 0;
                     const esDeudorCliente = esDeudor(c);
+                    // ✅ OBTENER NOMBRE DEL SERVICIO CORRECTAMENTE
+                    const nombreServicio = obtenerNombreServicio(c);
                     return (
                       <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
                         <tr
@@ -741,8 +779,9 @@ export default function AdminDashboard() {
                           <td className="px-5 py-4">
                             <div className="flex flex-col gap-1">
                               <span className="font-bold text-slate-600 text-xs">{c.usuarios?.nombre || 'Sin asignar'}</span>
+                              {/* ✅ MOSTRAR NOMBRE DEL SERVICIO CORRECTAMENTE */}
                               <span className="text-[10px] font-black text-purple-600 uppercase tracking-tight bg-purple-50 px-2 py-0.5 rounded-md w-fit">
-                                {c.servicios_config?.nombre || 'SIN SERVICIO'}
+                                {nombreServicio}
                               </span>
                             </div>
                           </td>
@@ -812,7 +851,7 @@ export default function AdminDashboard() {
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
                                     <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Tipo de Servicio</span>
                                     <span className="text-xs font-black bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full uppercase inline-block">
-                                      {c.servicios_config?.nombre || 'VISA CONSULAR'}
+                                      {nombreServicio}
                                     </span>
                                   </div>
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
@@ -828,7 +867,7 @@ export default function AdminDashboard() {
                                     </div>
                                     <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_consulado ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
                                       <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
-                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '⚠️ Sin asignar'}</span>
+                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '️ Sin asignar'}</span>
                                     </div>
                                   </div>
                                 </div>

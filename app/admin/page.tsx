@@ -59,6 +59,11 @@ interface Abono {
   metodo_pago: string;
   folio: string;
   created_at: string;
+  clientes?: { 
+    nombre: string; 
+    telefono: string; 
+    servicios_config?: { nombre: string } | null 
+  } | null;
 }
 
 export default function AdminDashboard() {
@@ -123,6 +128,12 @@ export default function AdminDashboard() {
   const [isAbonosModalOpen, setIsAbonosModalOpen] = useState(false)
   const [abonosCliente, setAbonosCliente] = useState<Abono[]>([])
   const [clienteAbonos, setClienteAbonos] = useState<Cliente | null>(null)
+
+  // NUEVO: Estados para ABONOS RECIENTES (Tarjeta KPI)
+  const [isAbonosRecientesOpen, setIsAbonosRecientesOpen] = useState(false)
+  const [abonosRecientes, setAbonosRecientes] = useState<Abono[]>([])
+  const [totalAbonosHoy, setTotalAbonosHoy] = useState(0)
+  const [cantidadAbonosHoy, setCantidadAbonosHoy] = useState(0)
 
   const supabase = createClient()
 
@@ -223,6 +234,86 @@ export default function AdminDashboard() {
       return acc
     }, {})
     setStats(Object.values(agrupado))
+  }
+
+  // NUEVA FUNCIÓN: Cargar abonos recientes (para la tarjeta KPI)
+  async function cargarAbonosRecientes() {
+    let query = supabase
+      .from('abonos')
+      .select(`
+        id, 
+        cliente_id, 
+        monto, 
+        metodo_pago, 
+        folio, 
+        created_at,
+        clientes (
+          id,
+          nombre,
+          telefono,
+          servicios_config(nombre)
+        )
+      `)
+      .order('created_at', { ascending: false })
+
+    // Si hay filtro de fechas activo en dashboard, usarlo; si no, usar hoy
+    if (fechaInicio && fechaFin) {
+      query = query
+        .gte('created_at', `${fechaInicio}T00:00:00`)
+        .lte('created_at', `${fechaFin}T23:59:59`)
+    } else {
+      const hoy = new Date().toISOString().split('T')[0]
+      query = query
+        .gte('created_at', `${hoy}T00:00:00`)
+        .lte('created_at', `${hoy}T23:59:59`)
+    }
+
+    const { data, error } = await query.limit(100)
+    
+    if (error) {
+      console.error("Error al cargar abonos recientes:", error)
+      return
+    }
+
+    // Transformar los datos para que coincidan con la interfaz Abono
+    // Supabase devuelve clientes como array [...] pero nuestra interfaz espera objeto único o null
+    const abonosTransformados = (data || []).map((item: any) => ({
+      ...item,
+      clientes: item.clientes?.[0] || null
+    })) as unknown as Abono[]
+
+    setAbonosRecientes(abonosTransformados)
+    
+    const total = abonosTransformados.reduce((acc, a) => acc + (Number(a.monto) || 0), 0)
+    setTotalAbonosHoy(total)
+    setCantidadAbonosHoy(abonosTransformados.length)
+    setIsAbonosRecientesOpen(true)
+  }
+
+  // ✅ NUEVA FUNCIÓN: Eliminar abono desde el modal de recientes
+  async function eliminarAbonoReciente(abonoId: string) {
+    if (!confirm("¿Estás seguro de eliminar este abono? Esta acción no se puede deshacer.")) return
+    
+    const { error } = await supabase
+      .from('abonos')
+      .delete()
+      .eq('id', abonoId)
+    
+    if (error) {
+      alert('Error al eliminar el abono: ' + error.message)
+    } else {
+      // Actualizar la lista localmente eliminando el item borrado
+      setAbonosRecientes(prev => prev.filter(a => a.id !== abonoId))
+      
+      // Recalcular totales locales
+      const nuevosAbonos = abonosRecientes.filter(a => a.id !== abonoId)
+      const nuevoTotal = nuevosAbonos.reduce((acc, a) => acc + (Number(a.monto) || 0), 0)
+      setTotalAbonosHoy(nuevoTotal)
+      setCantidadAbonosHoy(nuevosAbonos.length)
+      
+      // Refrescar datos generales del dashboard
+      fetchData() 
+    }
   }
 
   async function fetchServicios() {
@@ -463,26 +554,6 @@ export default function AdminDashboard() {
     setIsAbonosModalOpen(true)
   }
 
-  // ✅ NUEVA FUNCIÓN: Eliminar abono específico
-  async function eliminarAbono(abonoId: string) {
-    if (!confirm("¿Estás seguro de eliminar este abono? Esta acción no se puede deshacer.")) return
-    
-    const { error } = await supabase
-      .from('abonos')
-      .delete()
-      .eq('id', abonoId)
-    
-    if (error) {
-      alert('Error al eliminar el abono: ' + error.message)
-    } else {
-      // Actualizar la lista localmente eliminando el item borrado
-      setAbonosCliente(prev => prev.filter(a => a.id !== abonoId))
-      
-      // Recalcular totales generales si es necesario
-      fetchData() 
-    }
-  }
-
   const totalGastosFiltrados = gastos.reduce((acc, g) => acc + (Number(g.cantidad) || 0), 0)
 
   return (
@@ -563,6 +634,22 @@ export default function AdminDashboard() {
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* ✅ NUEVA TARJETA: ABONOS RECIENTES */}
+            <div
+              onClick={cargarAbonosRecientes}
+              className="bg-cyan-50 p-4 md:p-5 rounded-2xl border-2 border-cyan-200 shadow-sm cursor-pointer transition-all min-w-0 hover:bg-cyan-100 hover:border-cyan-300 group"
+            >
+              <p className="text-[10px] font-black text-cyan-700 uppercase tracking-widest mb-1 truncate">
+                💵 Abonos {fechaInicio ? 'del Periodo' : 'de Hoy'}
+              </p>
+              <p className="text-xl md:text-2xl font-black text-cyan-800 tracking-tighter break-all leading-tight">
+                Ver Detalle →
+              </p>
+              <p className="text-[9px] font-black text-cyan-600 mt-1 uppercase tracking-wider truncate group-hover:text-cyan-900">
+                {fechaInicio ? `${fechaInicio} → ${fechaFin}` : new Date().toLocaleDateString('es-MX')}
+              </p>
             </div>
 
             {/* Expedientes */}
@@ -922,6 +1009,108 @@ export default function AdminDashboard() {
             </div>
           </div>
         </>
+      )}
+
+      {/* ✅ NUEVO MODAL: ABONOS RECIENTES CON ELIMINACIÓN */}
+      {isAbonosRecientesOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
+          <div className="bg-white w-full max-w-4xl rounded-3xl p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+            <button onClick={() => setIsAbonosRecientesOpen(false)} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            
+            <div className="mb-6">
+              <h2 className="text-2xl font-black mb-2 uppercase italic text-slate-800">
+                💵 Abonos {fechaInicio ? 'del Periodo' : 'de Hoy'}
+              </h2>
+              <p className="text-sm font-bold text-slate-600">
+                {fechaInicio 
+                  ? `${fechaInicio} → ${fechaFin}` 
+                  : new Date().toLocaleDateString('es-MX', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+                }
+              </p>
+              <div className="flex gap-4 mt-3">
+                <div className="bg-cyan-50 px-4 py-2 rounded-xl">
+                  <p className="text-[10px] font-black text-cyan-600 uppercase">Total Recaudado</p>
+                  <p className="text-xl font-black text-cyan-700">${totalAbonosHoy.toLocaleString()}</p>
+                </div>
+                <div className="bg-indigo-50 px-4 py-2 rounded-xl">
+                  <p className="text-[10px] font-black text-indigo-600 uppercase">Abonos Registrados</p>
+                  <p className="text-xl font-black text-indigo-700">{cantidadAbonosHoy}</p>
+                </div>
+              </div>
+            </div>
+
+            {abonosRecientes.length === 0 ? (
+              <div className="text-center py-12">
+                <svg className="h-16 w-16 mx-auto text-slate-300 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                <p className="text-slate-400 font-bold text-sm uppercase tracking-wider">No hay abonos registrados en este periodo</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {abonosRecientes.map((abono: any) => {
+                  const cliente = abono.clientes
+                  return (
+                    <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:bg-cyan-50 transition group">
+                      <div className="flex items-center gap-4 flex-1">
+                        <div className="bg-cyan-100 p-3 rounded-xl">
+                          <svg className="h-6 w-6 text-cyan-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                          </svg>
+                        </div>
+                        <div className="flex-1">
+                          <p className="font-black text-slate-800 text-sm uppercase">{cliente?.nombre || 'Cliente desconocido'}</p>
+                          <p className="text-[10px] text-slate-500 font-bold">
+                            📞 {cliente?.telefono || 'Sin teléfono'}
+                            {cliente?.servicios_config?.nombre && ` • ${cliente.servicios_config.nombre}`}
+                          </p>
+                          <p className="text-[10px] text-cyan-600 font-bold mt-0.5">
+                            📅 {new Date(abono.created_at).toLocaleString('es-MX', {
+                              day: '2-digit', month: 'short', year: 'numeric',
+                              hour: '2-digit', minute: '2-digit'
+                            })}
+                          </p>
+                          <p className="text-[9px] text-slate-400 font-bold uppercase mt-0.5">
+                            Folio: {abono.folio} • Método: {abono.metodo_pago}
+                          </p>
+                        </div>
+                      </div>
+                      
+                      {/* ✅ CONTENEDOR DEL MONTO Y BOTÓN DE ELIMINAR */}
+                      <div className="flex items-center gap-4">
+                        <div className="text-right">
+                          <p className="text-2xl font-black text-cyan-600">${Number(abono.monto).toLocaleString()}</p>
+                        </div>
+                        
+                        {/* ✅ BOTÓN DE ELIMINAR ABONO */}
+                        <button
+                          onClick={() => eliminarAbonoReciente(abono.id)}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
+                          title="Eliminar este abono"
+                        >
+                          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className="mt-6 pt-6 border-t border-slate-200">
+              <button
+                onClick={() => setIsAbonosRecientesOpen(false)}
+                className="w-full bg-slate-900 text-white py-3 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-slate-700 transition"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* VISTA GASTOS */}
@@ -1291,7 +1480,7 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* MODAL DE HISTORIAL DE ABONOS (CON OPCIÓN DE ELIMINAR) */}
+      {/* MODAL DE HISTORIAL DE ABONOS (Por Cliente) */}
       {isAbonosModalOpen && clienteAbonos && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
           <div className="bg-white w-full max-w-3xl rounded-3xl p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
@@ -1326,7 +1515,7 @@ export default function AdminDashboard() {
             ) : (
               <div className="space-y-3">
                 {abonosCliente.map((abono) => (
-                  <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between group hover:border-rose-200 transition-colors">
+                  <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between">
                     <div className="flex items-center gap-4">
                       <div className="bg-emerald-100 p-3 rounded-xl">
                         <svg className="h-6 w-6 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1349,20 +1538,8 @@ export default function AdminDashboard() {
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
-                        <p className="text-2xl font-black text-emerald-600">${Number(abono.monto).toLocaleString()}</p>
-                      </div>
-                      {/* ✅ BOTÓN DE ELIMINAR ABONO */}
-                      <button
-                        onClick={() => eliminarAbono(abono.id)}
-                        className="p-2 text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                        title="Eliminar este abono"
-                      >
-                        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                        </svg>
-                      </button>
+                    <div className="text-right">
+                      <p className="text-2xl font-black text-emerald-600">${Number(abono.monto).toLocaleString()}</p>
                     </div>
                   </div>
                 ))}

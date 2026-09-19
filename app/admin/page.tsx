@@ -23,6 +23,9 @@ interface Cliente {
   observaciones_seguimiento?: string;
   servicios_config?: { nombre: string } | null;
   usuarios?: { nombre: string } | null;
+  cliente_servicios?: Array<{
+    servicios_config?: { nombre: string } | null;
+  }>;
 }
 
 interface Servicio {
@@ -49,7 +52,7 @@ interface Gasto {
   fecha_pago: string;
   descripcion: string | null;
   created_at: string;
-  tipo_nombre?: string;
+  tipo_nombre?: string; // Campo para el nombre mapeado manualmente
 }
 
 interface Abono {
@@ -59,7 +62,6 @@ interface Abono {
   metodo_pago: string;
   folio: string;
   created_at: string;
-  clientes?: { nombre: string; telefono: string } | null;
 }
 
 export default function AdminDashboard() {
@@ -72,29 +74,31 @@ export default function AdminDashboard() {
     faltaCita: 0,
     deudores: 0,
     montoDeudores: 0,
-    totalGastos: 0,
-    totalSemanal: 0
+    totalGastos: 0
   })
+  
+  // Corrección de sintaxis: eliminados espacios extra en useState
   const [mounted, setMounted] = useState(false)
   const [clienteExpandido, setClienteExpandido] = useState<string | null>(null)
   
-  // Estados para Servicios
   const [servicios, setServicios] = useState<Servicio[]>([])
   const [isServiciosModalOpen, setIsServiciosModalOpen] = useState(false)
   const [nuevoServicio, setNuevoServicio] = useState({ nombre: '', precio_base: '' })
-
-  // Estados para Filtros Dashboard
+  
   const [fechaInicio, setFechaInicio] = useState('')
   const [fechaFin, setFechaFin] = useState('')
   const [busqueda, setBusqueda] = useState('')
+  
   const [mostrarSoloPendientes, setMostrarSoloPendientes] = useState(false)
   const [mostrarSoloFaltaCita, setMostrarSoloFaltaCita] = useState(false)
   const [mostrarSoloConPago, setMostrarSoloConPago] = useState(false)
+  
+  // Corrección de sintaxis: eliminado espacio en setAsesorFiltro
   const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
   const [servicioFiltro, setServicioFiltro] = useState<number | null>(null)
   const [mostrarSoloDeudores, setMostrarSoloDeudores] = useState(false)
 
-  // Estados para Módulo de Gastos
+  // Estados para módulo de gastos
   const [vistaActual, setVistaActual] = useState<'dashboard' | 'gastos'>('dashboard')
   const [tiposGasto, setTiposGasto] = useState<TipoGasto[]>([])
   const [gastos, setGastos] = useState<Gasto[]>([])
@@ -118,26 +122,10 @@ export default function AdminDashboard() {
     descripcion: ''
   })
 
-  // Estados para Historial de Abonos
+  // Estados para historial de abonos
   const [isAbonosModalOpen, setIsAbonosModalOpen] = useState(false)
   const [abonosCliente, setAbonosCliente] = useState<Abono[]>([])
   const [clienteAbonos, setClienteAbonos] = useState<Cliente | null>(null)
-
-  // Estados para Modal de Resumen Semanal
-  const [isSemanalModalOpen, setIsSemanalModalOpen] = useState(false)
-  const [semanaSeleccionada, setSemanaSeleccionada] = useState(() => {
-    const now = new Date()
-    const year = now.getFullYear()
-    const firstDay = new Date(now.getFullYear(), 0, 1)
-    const days = Math.floor((now.getTime() - firstDay.getTime()) / (24 * 60 * 60 * 1000))
-    const week = Math.ceil((days + firstDay.getDay() + 1) / 7)
-    return `${year}-W${week < 10 ? '0' + week : week}`
-  })
-  const [detallesSemana, setDetallesSemana] = useState<{
-    abonosList: Abono[];
-    pagosCompletosList: Cliente[];
-    totalAcumulado: number;
-  }>({ abonosList: [], pagosCompletosList: [], totalAcumulado: 0 })
 
   const supabase = createClient()
 
@@ -152,66 +140,6 @@ export default function AdminDashboard() {
       cargarGastos()
     }
   }, [fechaInicio, fechaFin, vistaActual, filtroMesGastos, filtroTipoGasto])
-
-  useEffect(() => {
-    if (semanaSeleccionada) {
-      calcularDatosSemana(semanaSeleccionada)
-    }
-  }, [semanaSeleccionada])
-
-  // Obtener fechas de inicio y fin de una semana formato YYYY-WXX
-  function getRangoFechasSemana(semanaStr: string) {
-    const [yearStr, weekStr] = semanaStr.split('-W')
-    const year = parseInt(yearStr, 10)
-    const week = parseInt(weekStr, 10)
-
-    const simple = new Date(year, 0, 1 + (week - 1) * 7)
-    const dow = simple.getDay()
-    const ISOweekStart = simple
-    if (dow <= 4)
-      ISOweekStart.setDate(simple.getDate() - simple.getDay() + 1)
-    else
-      ISOweekStart.setDate(simple.getDate() + 8 - simple.getDay())
-
-    const inicio = new Date(ISOweekStart)
-    const fin = new Date(ISOweekStart)
-    fin.setDate(fin.getDate() + 6)
-
-    return {
-      inicioStr: inicio.toISOString().split('T')[0],
-      finStr: fin.toISOString().split('T')[0]
-    }
-  }
-
-  async function calcularDatosSemana(semana: string) {
-    const { inicioStr, finStr } = getRangoFechasSemana(semana)
-
-    // 1. Obtener abonos en esa semana
-    const { data: abonosData } = await supabase
-      .from('abonos')
-      .select('*, clientes(nombre, telefono)')
-      .gte('created_at', `${inicioStr}T00:00:00`)
-      .lte('created_at', `${finStr}T23:59:59`)
-
-    // 2. Obtener clientes que se registraron/pagaron en su totalidad o cuyo costo_total === total_pagado en ese rango
-    const { data: clientesData } = await supabase
-      .from('clientes')
-      .select('*, servicios_config(nombre), usuarios(nombre)')
-      .gte('fecha_registro', `${inicioStr}T00:00:00`)
-      .lte('fecha_registro', `${finStr}T23:59:59`)
-
-    const pagosCompletos = (clientesData || []).filter(c => (Number(c.saldo_pendiente) || 0) <= 0 && (Number(c.total_pagado) || 0) > 0)
-    const abonosList = (abonosData || []) as Abono[]
-
-    const totalAbonos = abonosList.reduce((acc, a) => acc + (Number(a.monto) || 0), 0)
-    const totalCompletos = pagosCompletos.reduce((acc, c) => acc + (Number(c.total_pagado) || 0), 0)
-
-    setDetallesSemana({
-      abonosList,
-      pagosCompletosList: pagosCompletos,
-      totalAcumulado: totalAbonos + totalCompletos
-    })
-  }
 
   async function fetchData() {
     let allData: any[] = []
@@ -232,7 +160,7 @@ export default function AdminDashboard() {
 
       const { data, error } = await query
       if (error) {
-        console.error("Error al traer clientes filtrados: ", error)
+        console.error("Error al traer clientes filtrados:", error)
         break
       }
       if (data && data.length > 0) {
@@ -273,30 +201,6 @@ export default function AdminDashboard() {
     
     const totalGastos = gastosData?.reduce((acc, g: any) => acc + (Number(g.cantidad) || 0), 0) || 0
 
-    // Calcular total semanal actual para el KPI principal por defecto
-    const now = new Date()
-    const year = now.getFullYear()
-    const firstDay = new Date(now.getFullYear(), 0, 1)
-    const days = Math.floor((now.getTime() - firstDay.getTime()) / (24 * 60 * 60 * 1000))
-    const currentWeekNum = Math.ceil((days + firstDay.getDay() + 1) / 7)
-    const currentWeekStr = `${year}-W${currentWeekNum < 10 ? '0' + currentWeekNum : currentWeekNum}`
-    const { inicioStr, finStr } = getRangoFechasSemana(currentWeekStr)
-
-    const { data: abonosSemana } = await supabase
-      .from('abonos')
-      .select('monto')
-      .gte('created_at', `${inicioStr}T00:00:00`)
-      .lte('created_at', `${finStr}T23:59:59`)
-
-    const { data: clientesSemana } = await supabase
-      .from('clientes')
-      .select('total_pagado, saldo_pendiente')
-      .gte('fecha_registro', `${inicioStr}T00:00:00`)
-      .lte('fecha_registro', `${finStr}T23:59:59`)
-
-    const sumAbonos = (abonosSemana || []).reduce((acc, a) => acc + (Number(a.monto) || 0), 0)
-    const sumCompletos = (clientesSemana || []).filter(c => (Number(c.saldo_pendiente) || 0) <= 0).reduce((acc, c) => acc + (Number(c.total_pagado) || 0), 0)
-
     setTotals({
       clientes: listaClientes.length,
       recaudado: rec,
@@ -304,8 +208,7 @@ export default function AdminDashboard() {
       faltaCita: faltaCitaCount,
       deudores: deudoresCount,
       montoDeudores: montoDeudores,
-      totalGastos: totalGastos,
-      totalSemanal: sumAbonos + sumCompletos
+      totalGastos: totalGastos
     })
 
     const agrupado = listaClientes.reduce((acc: Record<string, EstructuraStats>, curr: any) => {
@@ -387,7 +290,7 @@ export default function AdminDashboard() {
     
     const coincideServicio = servicioFiltro ? c.tipo_servicio_id === servicioFiltro : true
     const coincideDeudor = mostrarSoloDeudores ? esDeudor(c) : true
-
+    
     return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio && coincideDeudor
   })
 
@@ -395,6 +298,18 @@ export default function AdminDashboard() {
     setClienteExpandido(clienteExpandido === id ? null : id)
   }
 
+  // ✅ NUEVA FUNCIÓN: Obtener nombre del servicio
+  const obtenerNombreServicio = (c: Cliente): string => {
+    if (c.cliente_servicios && c.cliente_servicios.length > 0) {
+      const primerServicio = c.cliente_servicios[0];
+      if (primerServicio.servicios_config?.nombre) {
+        return primerServicio.servicios_config.nombre;
+      }
+    }
+    return c.servicios_config?.nombre || 'Sin servicio';
+  }
+
+  // ✅ NUEVA FUNCIÓN: Formatear fecha de alta
   const formatearFecha = (fecha: string) => {
     if (!fecha) return '—'
     try {
@@ -441,6 +356,7 @@ export default function AdminDashboard() {
 
     const { data } = await query
     if (data) {
+      // ✅ Mapeo manual: buscar el nombre del tipo en el array tiposGasto
       const gastosConNombre = data.map((g: any) => {
         const tipoEncontrado = tiposGasto.find(t => t.id === g.tipo_gasto_id)
         return {
@@ -524,7 +440,6 @@ export default function AdminDashboard() {
       fecha_pago: formEditGasto.fecha_pago,
       descripcion: formEditGasto.descripcion || null
     }).eq('id', gastoEditando.id)
-    
     if (!error) {
       setGastoEditando(null)
       setFormEditGasto({ tipo_gasto_id: '', cantidad: '', fecha_pago: '', descripcion: '' })
@@ -536,6 +451,7 @@ export default function AdminDashboard() {
     }
   }
 
+  // ============ FUNCIÓN: Cargar abonos del cliente ============
   async function cargarAbonosCliente(cliente: Cliente) {
     const { data, error } = await supabase
       .from('abonos')
@@ -593,8 +509,8 @@ export default function AdminDashboard() {
       {vistaActual === 'dashboard' && (
         <>
           {/* KPIS */}
-          <section className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 md:gap-4">
-            {/* Filtro Rango Fechas con botón Limpiar */}
+          <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3 md:gap-4">
+            {/* Filtro Rango Fechas */}
             <div
               onClick={() => { if (hayFiltroFechas) { setFechaInicio(''); setFechaFin(''); } }}
               className={`bg-white p-4 md:p-5 rounded-2xl shadow-sm justify-center min-w-0 flex flex-col gap-2 transition-all cursor-pointer ${hayFiltroFechas
@@ -635,18 +551,6 @@ export default function AdminDashboard() {
               )}
             </div>
 
-            {/* Total Semanal (NUEVA TARJETA) */}
-            <div
-              onClick={() => setIsSemanalModalOpen(true)}
-              className="bg-white p-4 md:p-5 rounded-2xl border-2 border-indigo-200 shadow-sm cursor-pointer transition-all min-w-0 hover:bg-indigo-50 group"
-            >
-              <p className="text-[10px] font-black text-indigo-600 uppercase tracking-widest mb-1 truncate">Total Semanal</p>
-              <p className="text-xl md:text-2xl font-black text-indigo-700 tracking-tighter break-all leading-tight">${totals.totalSemanal.toLocaleString()}</p>
-              <p className="text-[9px] font-black text-indigo-500 mt-1 uppercase tracking-wider truncate group-hover:underline">
-                Ver detalle semanal →
-              </p>
-            </div>
-
             {/* Expedientes */}
             <div
               onClick={() => {
@@ -657,6 +561,9 @@ export default function AdminDashboard() {
             >
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Expedientes</p>
               <p className="text-2xl md:text-3xl font-black text-slate-900 tracking-tighter break-all leading-tight">{totals.clientes}</p>
+              {!mostrarSoloConPago && !mostrarSoloPendientes && !mostrarSoloFaltaCita && !asesorFiltro && !servicioFiltro && !mostrarSoloDeudores && (
+                <p className="text-[9px] font-black text-indigo-600 mt-1 uppercase tracking-wider">* Todos</p>
+              )}
             </div>
 
             {/* Caja */}
@@ -673,6 +580,9 @@ export default function AdminDashboard() {
             >
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Caja</p>
               <p className="text-xl md:text-2xl font-black text-emerald-600 tracking-tighter break-all leading-tight">${totals.recaudado.toLocaleString()}</p>
+              {mostrarSoloConPago && (
+                <p className="text-[9px] font-black text-emerald-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+              )}
             </div>
 
             {/* Pendiente */}
@@ -689,6 +599,9 @@ export default function AdminDashboard() {
             >
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Pendiente</p>
               <p className="text-xl md:text-2xl font-black text-rose-600 tracking-tighter break-all leading-tight">${totals.pendiente.toLocaleString()}</p>
+              {mostrarSoloPendientes && (
+                <p className="text-[9px] font-black text-rose-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+              )}
             </div>
 
             {/* Falta Cita */}
@@ -705,6 +618,9 @@ export default function AdminDashboard() {
             >
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Falta Cita</p>
               <p className="text-2xl md:text-3xl font-black text-amber-600 tracking-tighter break-all leading-tight">{totals.faltaCita}</p>
+              {mostrarSoloFaltaCita && (
+                <p className="text-[9px] font-black text-amber-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+              )}
             </div>
 
             {/* Deudores */}
@@ -722,6 +638,9 @@ export default function AdminDashboard() {
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 truncate">Deudores</p>
               <p className="text-lg md:text-xl font-black text-red-600 tracking-tighter break-all leading-tight">${totals.montoDeudores.toLocaleString()}</p>
               <p className="text-[9px] font-black text-red-500 mt-0.5 uppercase tracking-wider truncate">{totals.deudores} cliente(s)</p>
+              {mostrarSoloDeudores && (
+                <p className="text-[9px] font-black text-red-600 mt-1 uppercase tracking-wider">* Filtrando</p>
+              )}
             </div>
 
             {/* Gastos del Mes */}
@@ -825,6 +744,7 @@ export default function AdminDashboard() {
               </div>
             </div>
             <div className="overflow-x-auto">
+              {/* ✅ TABLA CON 7 COLUMNAS INCLUYENDO FECHA DE INICIO */}
               <table className="w-full text-left table-fixed min-w-[1100px]">
                 <thead className="bg-slate-50/50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
                   <tr>
@@ -853,11 +773,14 @@ export default function AdminDashboard() {
                     const saldo = Number(c.saldo_pendiente) || 0;
                     const esCompleto = saldo <= 0;
                     const esDeudorCliente = esDeudor(c);
+                    // ✅ OBTENER NOMBRE DEL SERVICIO CORRECTAMENTE
+                    const nombreServicio = obtenerNombreServicio(c);
+                    
                     return (
                       <tbody key={c.id} className="divide-y divide-slate-100 text-sm">
                         <tr
                           onClick={() => toggleExpansión(c.id)}
-                          className={`hover:bg-slate-50/85 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''} ${esDeudorCliente ? 'bg-red-50/20' : ''}`}
+                          className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${clienteExpandido === c.id ? 'bg-indigo-50/30' : ''} ${esDeudorCliente ? 'bg-red-50/20' : ''}`}
                         >
                           <td className="px-5 py-4">
                             <div className="flex flex-col">
@@ -875,8 +798,9 @@ export default function AdminDashboard() {
                           <td className="px-5 py-4">
                             <div className="flex flex-col gap-1">
                               <span className="font-bold text-slate-600 text-xs">{c.usuarios?.nombre || 'Sin asignar'}</span>
+                              {/* ✅ MOSTRAR NOMBRE DEL SERVICIO CORRECTAMENTE */}
                               <span className="text-[10px] font-black text-purple-600 uppercase tracking-tight bg-purple-50 px-2 py-0.5 rounded-md w-fit">
-                                {c.servicios_config?.nombre || 'SIN SERVICIO'}
+                                {nombreServicio}
                               </span>
                             </div>
                           </td>
@@ -912,6 +836,7 @@ export default function AdminDashboard() {
                               </a>
                             )}
                           </td>
+                          {/* COLUMNA ACCIONES */}
                           <td className="px-5 py-4 text-center" onClick={(e) => e.stopPropagation()}>
                             <button
                               onClick={() => cargarAbonosCliente(c)}
@@ -924,6 +849,7 @@ export default function AdminDashboard() {
                               Abonos
                             </button>
                           </td>
+                          {/* ✅ NUEVA COLUMNA: FECHA DE INICIO */}
                           <td className="px-5 py-4 text-center">
                             <div className="inline-flex flex-col items-center bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                               <svg className="h-4 w-4 text-indigo-500 mb-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -937,13 +863,14 @@ export default function AdminDashboard() {
                         </tr>
                         {clienteExpandido === c.id && (
                           <tr className="bg-slate-50/50">
+                            {/* ✅ colSpan ajustado a 7 */}
                             <td colSpan={7} className="px-8 py-6 border-l-4 border-indigo-600">
                               <div className="grid grid-cols-1 md:grid-cols-12 gap-6 text-slate-800">
                                 <div className="md:col-span-4 space-y-4">
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
                                     <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Tipo de Servicio</span>
                                     <span className="text-xs font-black bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full uppercase inline-block">
-                                      {c.servicios_config?.nombre || 'VISA CONSULAR'}
+                                      {nombreServicio}
                                     </span>
                                   </div>
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
@@ -959,7 +886,7 @@ export default function AdminDashboard() {
                                     </div>
                                     <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_consulado ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
                                       <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
-                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '⚠️ Sin asignar'}</span>
+                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '️ Sin asignar'}</span>
                                     </div>
                                   </div>
                                 </div>
@@ -1088,6 +1015,7 @@ export default function AdminDashboard() {
                             {new Date(g.fecha_pago).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}
                           </span>
                         </td>
+                        {/* ✅ CORREGIDO: Usar g.tipo_nombre en lugar de g.tipos_gasto?.[0]?.nombre */}
                         <td className="px-6 py-4">
                           <span className="inline-block bg-purple-50 text-purple-700 px-2 py-1 rounded-md text-[10px] font-black uppercase tracking-wider">
                             {g.tipo_nombre || 'Sin tipo'}
@@ -1158,105 +1086,6 @@ export default function AdminDashboard() {
                   </button>
                 </div>
               ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL TOTAL SEMANAL (NUEVO) */}
-      {isSemanalModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
-          <div className="bg-white w-full max-w-4xl rounded-3xl p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
-            <button onClick={() => setIsSemanalModalOpen(false)} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
-            </button>
-            
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
-              <div>
-                <h2 className="text-2xl font-black uppercase italic text-slate-800">Detalle de Ingresos Semanales</h2>
-                <p className="text-xs text-slate-400 font-bold uppercase tracking-wider mt-1">Abonos y pagos completados por semana</p>
-              </div>
-              <div>
-                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">Seleccionar Semana</label>
-                <input
-                  type="week"
-                  value={semanaSeleccionada}
-                  onChange={(e) => setSemanaSeleccionada(e.target.value)}
-                  className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-            </div>
-
-            {/* Total Acumulado Card */}
-            <div className="bg-indigo-50 border-2 border-indigo-200 p-6 rounded-2xl mb-8 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-black text-indigo-600 uppercase tracking-widest">Total Acumulado en la Semana</p>
-                <p className="text-3xl font-black text-indigo-900 mt-1">${detallesSemana.totalAcumulado.toLocaleString()}</p>
-              </div>
-              <div className="text-right text-xs font-bold text-slate-500">
-                <span>Rango: {getRangoFechasSemana(semanaSeleccionada).inicioStr} al {getRangoFechasSemana(semanaSeleccionada).finStr}</span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Sección Abonos */}
-              <div className="bg-slate-50/50 border border-slate-200 rounded-2xl p-5">
-                <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4 flex items-center justify-between">
-                  <span>Clientes que Abonaron</span>
-                  <span className="bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full text-xs">
-                    {detallesSemana.abonosList.length}
-                  </span>
-                </h3>
-                {detallesSemana.abonosList.length === 0 ? (
-                  <p className="text-xs text-slate-400 font-bold uppercase tracking-widest text-center py-6">Sin abonos en esta semana</p>
-                ) : (
-                  <div className="space-y-3 max-h-60 overflow-y-auto">
-                    {detallesSemana.abonosList.map((a) => (
-                      <div key={a.id} className="bg-white border border-slate-200 p-3 rounded-xl flex justify-between items-center shadow-xs">
-                        <div>
-                          <p className="font-black text-xs text-slate-800 uppercase">{a.clientes?.nombre || 'Cliente'}</p>
-                          <p className="text-[10px] text-slate-400">Folio: {a.folio} • {new Date(a.created_at).toLocaleDateString()}</p>
-                        </div>
-                        <span className="font-black text-emerald-600 text-sm">+${Number(a.monto).toLocaleString()}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Sección Pagados Totalmente */}
-              <div className="bg-slate-50/50 border border-slate-200 rounded-2xl p-5">
-                <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4 flex items-center justify-between">
-                  <span>Pagados en su Totalidad</span>
-                  <span className="bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full text-xs">
-                    {detallesSemana.pagosCompletosList.length}
-                  </span>
-                </h3>
-                {detallesSemana.pagosCompletosList.length === 0 ? (
-                  <p className="text-xs text-slate-400 font-bold uppercase tracking-widest text-center py-6">Sin pagos totales en esta semana</p>
-                ) : (
-                  <div className="space-y-3 max-h-60 overflow-y-auto">
-                    {detallesSemana.pagosCompletosList.map((c) => (
-                      <div key={c.id} className="bg-white border border-slate-200 p-3 rounded-xl flex justify-between items-center shadow-xs">
-                        <div>
-                          <p className="font-black text-xs text-slate-800 uppercase">{c.nombre}</p>
-                          <p className="text-[10px] text-slate-400">{c.servicios_config?.nombre || 'Servicio'} • {formatearFecha(c.fecha_registro)}</p>
-                        </div>
-                        <span className="font-black text-indigo-600 text-sm">${Number(c.total_pagado).toLocaleString()}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-6 pt-4 border-t text-right">
-              <button
-                onClick={() => setIsSemanalModalOpen(false)}
-                className="bg-slate-900 text-white px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-slate-700 transition"
-              >
-                Cerrar
-              </button>
             </div>
           </div>
         </div>
@@ -1497,6 +1326,7 @@ export default function AdminDashboard() {
                       </div>
                       <div>
                         <p className="font-black text-slate-800 text-sm">Folio: {abono.folio}</p>
+                        {/* ✅ NUEVO: Fecha del abono */}
                         <p className="text-xs text-indigo-600 font-bold mt-0.5">
                           📅 {new Date(abono.created_at).toLocaleDateString('es-MX', {
                             day: '2-digit',

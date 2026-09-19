@@ -241,7 +241,7 @@ export default function AdminDashboard() {
         metodo_pago, 
         folio, 
         created_at,
-        clientes (
+        clientes!inner (
           id,
           nombre,
           telefono,
@@ -250,7 +250,7 @@ export default function AdminDashboard() {
       `)
       .order('created_at', { ascending: false })
 
-    // ✅ CORRECCIÓN: Verificar fechaInicio/fechaFin antes de decidir el rango
+    // Si hay filtro de fechas activo en dashboard, usarlo; si no, usar hoy
     if (fechaInicio && fechaFin) {
       query = query
         .gte('created_at', `${fechaInicio}T00:00:00`)
@@ -784,12 +784,12 @@ export default function AdminDashboard() {
                   )}
                   {mostrarSoloDeudores && (
                     <span className="inline-block bg-red-100 text-red-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                      💰 Solo deudores
+                       Solo deudores
                     </span>
                   )}
                   {hayFiltroFechas && (
                     <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                       📅 {fechaInicio || 'Inicio'} → {fechaFin || 'Hoy'}
+                        {fechaInicio || 'Inicio'} → {fechaFin || 'Hoy'}
                     </span>
                   )}
                 </h3>
@@ -942,7 +942,7 @@ export default function AdminDashboard() {
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
                                     <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
                                     <span className="text-xs font-black text-slate-800 uppercase italic">
-                                      {c.estado_visa ? `⏳ ${c.estado_visa}` : '⚠️ Sin estatus registrado'}
+                                      {c.estado_visa ? `⏳ ${c.estado_visa}` : '️ Sin estatus registrado'}
                                     </span>
                                   </div>
                                   <div className="grid grid-cols-2 gap-2">
@@ -952,7 +952,7 @@ export default function AdminDashboard() {
                                     </div>
                                     <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_consulado ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
                                       <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
-                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '⚠️ Sin asignar'}</span>
+                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '️ Sin asignar'}</span>
                                     </div>
                                   </div>
                                 </div>

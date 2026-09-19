@@ -1101,7 +1101,8 @@ export default function AdminDashboard() {
                         {/* ✅ BOTÓN DE ELIMINAR ABONO */}
                         <button
                           onClick={() => eliminarAbonoReciente(abono.id)}
-                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
+                          // Cambiado: opacity-100 en móvil, opacity-0 solo en md (escritorio) con hover
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors opacity-100 md:opacity-0 md:group-hover:opacity-100"
                           title="Eliminar este abono"
                         >
                           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">

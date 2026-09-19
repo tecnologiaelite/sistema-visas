@@ -59,6 +59,7 @@ interface Abono {
   metodo_pago: string;
   folio: string;
   created_at: string;
+  // ✅ Interfaz actualizada para recibir los datos del cliente relacionado
   clientes?: { 
     nombre: string; 
     telefono: string; 
@@ -79,7 +80,6 @@ export default function AdminDashboard() {
     totalGastos: 0
   })
   
-  // ✅ CORRECCIÓN DE SINTAXIS: Eliminados espacios extra en useState
   const [mounted, setMounted] = useState(false)
   const [clienteExpandido, setClienteExpandido] = useState<string | null>(null)
   
@@ -95,7 +95,6 @@ export default function AdminDashboard() {
   const [mostrarSoloFaltaCita, setMostrarSoloFaltaCita] = useState(false)
   const [mostrarSoloConPago, setMostrarSoloConPago] = useState(false)
   
-  // ✅ CORRECCIÓN DE SINTAXIS: Eliminado espacio en setAsesorFiltro
   const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
   const [servicioFiltro, setServicioFiltro] = useState<number | null>(null)
   const [mostrarSoloDeudores, setMostrarSoloDeudores] = useState(false)
@@ -236,7 +235,7 @@ export default function AdminDashboard() {
     setStats(Object.values(agrupado))
   }
 
-  // NUEVA FUNCIÓN: Cargar abonos recientes (para la tarjeta KPI)
+  // ✅ FUNCIÓN CORREGIDA: Cargar abonos recientes con nombres de clientes
   async function cargarAbonosRecientes() {
     let query = supabase
       .from('abonos')
@@ -288,32 +287,6 @@ export default function AdminDashboard() {
     setTotalAbonosHoy(total)
     setCantidadAbonosHoy(abonosTransformados.length)
     setIsAbonosRecientesOpen(true)
-  }
-
-  // ✅ NUEVA FUNCIÓN: Eliminar abono desde el modal de recientes
-  async function eliminarAbonoReciente(abonoId: string) {
-    if (!confirm("¿Estás seguro de eliminar este abono? Esta acción no se puede deshacer.")) return
-    
-    const { error } = await supabase
-      .from('abonos')
-      .delete()
-      .eq('id', abonoId)
-    
-    if (error) {
-      alert('Error al eliminar el abono: ' + error.message)
-    } else {
-      // Actualizar la lista localmente eliminando el item borrado
-      setAbonosRecientes(prev => prev.filter(a => a.id !== abonoId))
-      
-      // Recalcular totales locales
-      const nuevosAbonos = abonosRecientes.filter(a => a.id !== abonoId)
-      const nuevoTotal = nuevosAbonos.reduce((acc, a) => acc + (Number(a.monto) || 0), 0)
-      setTotalAbonosHoy(nuevoTotal)
-      setCantidadAbonosHoy(nuevosAbonos.length)
-      
-      // Refrescar datos generales del dashboard
-      fetchData() 
-    }
   }
 
   async function fetchServicios() {
@@ -391,7 +364,6 @@ export default function AdminDashboard() {
     setClienteExpandido(clienteExpandido === id ? null : id)
   }
 
-  // ✅ NUEVA FUNCIÓN: Formatear fecha de alta
   const formatearFecha = (fecha: string) => {
     if (!fecha) return '—'
     try {
@@ -1011,7 +983,7 @@ export default function AdminDashboard() {
         </>
       )}
 
-      {/* ✅ NUEVO MODAL: ABONOS RECIENTES CON ELIMINACIÓN */}
+      {/* ✅ NUEVO MODAL: ABONOS RECIENTES */}
       {isAbonosRecientesOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
           <div className="bg-white w-full max-w-4xl rounded-3xl p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
@@ -1053,7 +1025,7 @@ export default function AdminDashboard() {
                 {abonosRecientes.map((abono: any) => {
                   const cliente = abono.clientes
                   return (
-                    <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:bg-cyan-50 transition group">
+                    <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:bg-cyan-50 transition">
                       <div className="flex items-center gap-4 flex-1">
                         <div className="bg-cyan-100 p-3 rounded-xl">
                           <svg className="h-6 w-6 text-cyan-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1061,6 +1033,7 @@ export default function AdminDashboard() {
                           </svg>
                         </div>
                         <div className="flex-1">
+                          {/* ✅ Ahora funciona correctamente gracias a la transformación */}
                           <p className="font-black text-slate-800 text-sm uppercase">{cliente?.nombre || 'Cliente desconocido'}</p>
                           <p className="text-[10px] text-slate-500 font-bold">
                             📞 {cliente?.telefono || 'Sin teléfono'}
@@ -1077,23 +1050,8 @@ export default function AdminDashboard() {
                           </p>
                         </div>
                       </div>
-                      
-                      {/* ✅ CONTENEDOR DEL MONTO Y BOTÓN DE ELIMINAR */}
-                      <div className="flex items-center gap-4">
-                        <div className="text-right">
-                          <p className="text-2xl font-black text-cyan-600">${Number(abono.monto).toLocaleString()}</p>
-                        </div>
-                        
-                        {/* ✅ BOTÓN DE ELIMINAR ABONO */}
-                        <button
-                          onClick={() => eliminarAbonoReciente(abono.id)}
-                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
-                          title="Eliminar este abono"
-                        >
-                          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
-                        </button>
+                      <div className="text-right">
+                        <p className="text-2xl font-black text-cyan-600">${Number(abono.monto).toLocaleString()}</p>
                       </div>
                     </div>
                   )

@@ -984,6 +984,7 @@ export default function AdminDashboard() {
       )}
 
       {/* ✅ NUEVO MODAL: ABONOS RECIENTES */}
+
       {/* ✅ NUEVO MODAL: ABONOS RECIENTES CORREGIDO */}
       {isAbonosRecientesOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
@@ -1024,8 +1025,8 @@ export default function AdminDashboard() {
             ) : (
               <div className="space-y-3">
                 {abonosRecientes.map((abono: any) => {
-                  // ✅ CORRECCIÓN CLAVE: Acceder directamente al objeto clientes
-                  const cliente = abono.clientes
+                  // ✅ ACCESO SEGURO A LOS DATOS ANIDADOS
+                  const cliente = abono.clientes;
 
                   return (
                     <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:bg-cyan-50 transition">
@@ -1036,12 +1037,14 @@ export default function AdminDashboard() {
                           </svg>
                         </div>
                         <div className="flex-1">
-                          {/* ✅ Ahora usamos cliente?.nombre directamente */}
-                          <p className="font-black text-slate-800 text-sm uppercase">{cliente?.nombre || 'Cliente desconocido'}</p>
+                          {/* ✅ MOSTRAR NOMBRE CORRECTAMENTE */}
+                          <p className="font-black text-slate-800 text-sm uppercase">
+                            {cliente?.nombre || 'Cliente no identificado'}
+                          </p>
 
+                          {/* ✅ MOSTRAR TELÉFONO Y SERVICIO CORRECTAMENTE */}
                           <p className="text-[10px] text-slate-500 font-bold">
-                            📞 {cliente?.telefono || 'Sin teléfono'}
-                            {/* ✅ Acceso seguro a servicios_config anidado */}
+                            📞 {cliente?.telefono || 'Sin teléfono registrado'}
                             {cliente?.servicios_config?.nombre && ` • ${cliente.servicios_config.nombre}`}
                           </p>
 

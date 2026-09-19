@@ -52,7 +52,6 @@ interface Gasto {
   tipo_nombre?: string;
 }
 
-// ✅ CORRECCIÓN: Interfaz Abono actualizada para reflejar que clientes puede ser null u objeto
 interface Abono {
   id: string;
   cliente_id: string;
@@ -60,11 +59,6 @@ interface Abono {
   metodo_pago: string;
   folio: string;
   created_at: string;
-  clientes?: {
-    nombre: string;
-    telefono: string;
-    servicios_config?: { nombre: string } | null
-  } | null;
 }
 
 export default function AdminDashboard() {
@@ -79,23 +73,23 @@ export default function AdminDashboard() {
     montoDeudores: 0,
     totalGastos: 0
   })
-
+  
   // ✅ CORRECCIÓN DE SINTAXIS: Eliminados espacios extra en useState
   const [mounted, setMounted] = useState(false)
   const [clienteExpandido, setClienteExpandido] = useState<string | null>(null)
-
+  
   const [servicios, setServicios] = useState<Servicio[]>([])
   const [isServiciosModalOpen, setIsServiciosModalOpen] = useState(false)
   const [nuevoServicio, setNuevoServicio] = useState({ nombre: '', precio_base: '' })
-
+  
   const [fechaInicio, setFechaInicio] = useState('')
   const [fechaFin, setFechaFin] = useState('')
   const [busqueda, setBusqueda] = useState('')
-
+  
   const [mostrarSoloPendientes, setMostrarSoloPendientes] = useState(false)
   const [mostrarSoloFaltaCita, setMostrarSoloFaltaCita] = useState(false)
   const [mostrarSoloConPago, setMostrarSoloConPago] = useState(false)
-
+  
   // ✅ CORRECCIÓN DE SINTAXIS: Eliminado espacio en setAsesorFiltro
   const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
   const [servicioFiltro, setServicioFiltro] = useState<number | null>(null)
@@ -130,12 +124,6 @@ export default function AdminDashboard() {
   const [abonosCliente, setAbonosCliente] = useState<Abono[]>([])
   const [clienteAbonos, setClienteAbonos] = useState<Cliente | null>(null)
 
-  // NUEVO: Estados para ABONOS RECIENTES (Tarjeta KPI)
-  const [isAbonosRecientesOpen, setIsAbonosRecientesOpen] = useState(false)
-  const [abonosRecientes, setAbonosRecientes] = useState<Abono[]>([])
-  const [totalAbonosHoy, setTotalAbonosHoy] = useState(0)
-  const [cantidadAbonosHoy, setCantidadAbonosHoy] = useState(0)
-
   const supabase = createClient()
 
   // Detectar si hay filtro de fechas activo
@@ -164,7 +152,7 @@ export default function AdminDashboard() {
 
       if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
       if (fechaFin) query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
-
+      
       query = query.order('fecha_registro', { ascending: false })
 
       const { data, error } = await query
@@ -187,7 +175,7 @@ export default function AdminDashboard() {
     const listaClientes = allData as unknown as Cliente[]
     const rec = listaClientes.reduce((acc, curr: any) => acc + (Number(curr.total_pagado) || 0), 0)
     const pen = listaClientes.reduce((acc, curr: any) => acc + (Number(curr.saldo_pendiente) || 0), 0)
-
+    
     const deudoresList = listaClientes.filter(c => (Number(c.saldo_pendiente) || 0) > 0)
     const deudoresCount = deudoresList.length
     const montoDeudores = deudoresList.reduce((acc, c) => acc + (Number(c.saldo_pendiente) || 0), 0)
@@ -200,14 +188,12 @@ export default function AdminDashboard() {
       return esVisa && (!c.fecha_cas || !c.fecha_consulado)
     }).length
 
-    // ✅ CORRECCIÓN: Calcular dinámicamente el último día del mes actual
+    // Calcular total de gastos del mes actual
     const hoy = new Date()
     const year = hoy.getFullYear()
-    const month = hoy.getMonth() // 0-11
-
-    // El día 0 del siguiente mes es el último día del mes actual
+    const month = hoy.getMonth()
     const ultimoDiaMes = new Date(year, month + 1, 0).getDate()
-
+    
     const inicioMes = `${year}-${String(month + 1).padStart(2, '0')}-01`
     const finMes = `${year}-${String(month + 1).padStart(2, '0')}-${ultimoDiaMes}`
 
@@ -216,7 +202,7 @@ export default function AdminDashboard() {
       .select('cantidad')
       .gte('fecha_pago', `${inicioMes}T00:00:00`)
       .lte('fecha_pago', `${finMes}T23:59:59`)
-
+    
     const totalGastos = gastosData?.reduce((acc, g: any) => acc + (Number(g.cantidad) || 0), 0) || 0
 
     setTotals({
@@ -237,61 +223,6 @@ export default function AdminDashboard() {
       return acc
     }, {})
     setStats(Object.values(agrupado))
-  }
-
-  // ✅ NUEVA FUNCIÓN: Cargar abonos recientes con correcciones
-  // NUEVA FUNCIÓN: Cargar abonos recientes (CORREGIDA)
-  async function cargarAbonosRecientes() {
-    let query = supabase
-      .from('abonos')
-      .select(`
-      id, 
-      cliente_id, 
-      monto, 
-      metodo_pago, 
-      folio, 
-      created_at,
-      clientes (
-        id,
-        nombre,
-        telefono,
-        servicios_config(nombre)
-      )
-    `)
-      .order('created_at', { ascending: false })
-
-    // Si hay filtro de fechas activo en dashboard, usarlo; si no, usar hoy
-    if (fechaInicio && fechaFin) {
-      query = query
-        .gte('created_at', `${fechaInicio}T00:00:00`)
-        .lte('created_at', `${fechaFin}T23:59:59`)
-    } else {
-      const hoy = new Date().toISOString().split('T')[0]
-      query = query
-        .gte('created_at', `${hoy}T00:00:00`)
-        .lte('created_at', `${hoy}T23:59:59`)
-    }
-
-    const { data, error } = await query.limit(100)
-
-    if (error) {
-      console.error("Error al cargar abonos recientes:", error)
-      return
-    }
-
-    // ✅ CORRECCIÓN: clientes viene como OBJETO, no como ARRAY
-    // Solo necesitamos asignarlo directamente sin buscar el índice [0]
-    const abonosTransformados = (data || []).map((item: any) => ({
-      ...item,
-      clientes: item.clientes || null
-    })) as unknown as Abono[]
-
-    setAbonosRecientes(abonosTransformados)
-
-    const total = abonosTransformados.reduce((acc, a) => acc + (Number(a.monto) || 0), 0)
-    setTotalAbonosHoy(total)
-    setCantidadAbonosHoy(abonosTransformados.length)
-    setIsAbonosRecientesOpen(true)
   }
 
   async function fetchServicios() {
@@ -348,20 +279,20 @@ export default function AdminDashboard() {
     const coincideBusqueda =
       c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
       (c.usuarios?.nombre?.toLowerCase() || '').includes(busqueda.toLowerCase())
-
+    
     const montoPagadoReal = Number(c.total_pagado) || 0
     const tienePago = montoPagadoReal > 0
-
+    
     const coincideFiltroPendiente = mostrarSoloPendientes ? esDeudor(c) : true
     const coincideFiltroConPago = mostrarSoloConPago ? tienePago : true
     const coincideFaltaCita = mostrarSoloFaltaCita ? tieneFaltaDeCita(c) : true
-
+    
     const nombreAsesor = c.usuarios?.nombre || 'Sin Asignar'
     const coincideAsesor = asesorFiltro ? nombreAsesor === asesorFiltro : true
-
+    
     const coincideServicio = servicioFiltro ? c.tipo_servicio_id === servicioFiltro : true
     const coincideDeudor = mostrarSoloDeudores ? esDeudor(c) : true
-
+    
     return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio && coincideDeudor
   })
 
@@ -520,16 +451,36 @@ export default function AdminDashboard() {
       .select('*')
       .eq('cliente_id', cliente.id)
       .order('created_at', { ascending: false })
-
+    
     if (error) {
       console.error("Error al cargar abonos:", error)
       alert('Error al cargar el historial de abonos')
       return
     }
-
+    
     setAbonosCliente(data || [])
     setClienteAbonos(cliente)
     setIsAbonosModalOpen(true)
+  }
+
+  // ✅ NUEVA FUNCIÓN: Eliminar abono específico
+  async function eliminarAbono(abonoId: string) {
+    if (!confirm("¿Estás seguro de eliminar este abono? Esta acción no se puede deshacer.")) return
+    
+    const { error } = await supabase
+      .from('abonos')
+      .delete()
+      .eq('id', abonoId)
+    
+    if (error) {
+      alert('Error al eliminar el abono: ' + error.message)
+    } else {
+      // Actualizar la lista localmente eliminando el item borrado
+      setAbonosCliente(prev => prev.filter(a => a.id !== abonoId))
+      
+      // Recalcular totales generales si es necesario
+      fetchData() 
+    }
   }
 
   const totalGastosFiltrados = gastos.reduce((acc, g) => acc + (Number(g.cantidad) || 0), 0)
@@ -577,8 +528,8 @@ export default function AdminDashboard() {
             <div
               onClick={() => { if (hayFiltroFechas) { setFechaInicio(''); setFechaFin(''); } }}
               className={`bg-white p-4 md:p-5 rounded-2xl shadow-sm justify-center min-w-0 flex flex-col gap-2 transition-all cursor-pointer ${hayFiltroFechas
-                ? 'border-2 border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50'
-                : 'border-2 border-slate-100'
+                  ? 'border-2 border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50'
+                  : 'border-2 border-slate-100'
                 }`}
             >
               <div className="flex items-center justify-between">
@@ -612,22 +563,6 @@ export default function AdminDashboard() {
                   </button>
                 </div>
               )}
-            </div>
-
-            {/* ✅ NUEVA TARJETA: ABONOS RECIENTES */}
-            <div
-              onClick={cargarAbonosRecientes}
-              className="bg-cyan-50 p-4 md:p-5 rounded-2xl border-2 border-cyan-200 shadow-sm cursor-pointer transition-all min-w-0 hover:bg-cyan-100 hover:border-cyan-300 group"
-            >
-              <p className="text-[10px] font-black text-cyan-700 uppercase tracking-widest mb-1 truncate">
-                💵 Abonos {fechaInicio ? 'del Periodo' : 'de Hoy'}
-              </p>
-              <p className="text-xl md:text-2xl font-black text-cyan-800 tracking-tighter break-all leading-tight">
-                Ver Detalle →
-              </p>
-              <p className="text-[9px] font-black text-cyan-600 mt-1 uppercase tracking-wider truncate group-hover:text-cyan-900">
-                {fechaInicio ? `${fechaInicio} → ${fechaFin}` : new Date().toLocaleDateString('es-MX')}
-              </p>
             </div>
 
             {/* Expedientes */}
@@ -793,12 +728,12 @@ export default function AdminDashboard() {
                   )}
                   {mostrarSoloDeudores && (
                     <span className="inline-block bg-red-100 text-red-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                      Solo deudores
+                       Solo deudores
                     </span>
                   )}
                   {hayFiltroFechas && (
                     <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                      {fechaInicio || 'Inicio'} → {fechaFin || 'Hoy'}
+                        {fechaInicio || 'Inicio'} → {fechaFin || 'Hoy'}
                     </span>
                   )}
                 </h3>
@@ -951,7 +886,7 @@ export default function AdminDashboard() {
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
                                     <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
                                     <span className="text-xs font-black text-slate-800 uppercase italic">
-                                      {c.estado_visa ? `⏳ ${c.estado_visa}` : '️ Sin estatus registrado'}
+                                      {c.estado_visa ? ` ${c.estado_visa}` : '️ Sin estatus registrado'}
                                     </span>
                                   </div>
                                   <div className="grid grid-cols-2 gap-2">
@@ -987,94 +922,6 @@ export default function AdminDashboard() {
             </div>
           </div>
         </>
-      )}
-
-      {/* ✅ NUEVO MODAL: ABONOS RECIENTES */}
-      {isAbonosRecientesOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
-          <div className="bg-white w-full max-w-4xl rounded-3xl p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
-            <button onClick={() => setIsAbonosRecientesOpen(false)} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
-            </button>
-
-            <div className="mb-6">
-              <h2 className="text-2xl font-black mb-2 uppercase italic text-slate-800">
-                💵 Abonos {fechaInicio ? 'del Periodo' : 'de Hoy'}
-              </h2>
-              <p className="text-sm font-bold text-slate-600">
-                {fechaInicio
-                  ? `${fechaInicio} → ${fechaFin}`
-                  : new Date().toLocaleDateString('es-MX', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
-                }
-              </p>
-              <div className="flex gap-4 mt-3">
-                <div className="bg-cyan-50 px-4 py-2 rounded-xl">
-                  <p className="text-[10px] font-black text-cyan-600 uppercase">Total Recaudado</p>
-                  <p className="text-xl font-black text-cyan-700">${totalAbonosHoy.toLocaleString()}</p>
-                </div>
-                <div className="bg-indigo-50 px-4 py-2 rounded-xl">
-                  <p className="text-[10px] font-black text-indigo-600 uppercase">Abonos Registrados</p>
-                  <p className="text-xl font-black text-indigo-700">{cantidadAbonosHoy}</p>
-                </div>
-              </div>
-            </div>
-
-            {abonosRecientes.length === 0 ? (
-              <div className="text-center py-12">
-                <svg className="h-16 w-16 mx-auto text-slate-300 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-                <p className="text-slate-400 font-bold text-sm uppercase tracking-wider">No hay abonos registrados en este periodo</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {abonosRecientes.map((abono: any) => {
-                  const cliente = abono.clientes
-                  return (
-                    <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:bg-cyan-50 transition">
-                      <div className="flex items-center gap-4 flex-1">
-                        <div className="bg-cyan-100 p-3 rounded-xl">
-                          <svg className="h-6 w-6 text-cyan-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                          </svg>
-                        </div>
-                        <div className="flex-1">
-                          {/* ✅ Ahora funciona correctamente gracias a la transformación */}
-                          <p className="font-black text-slate-800 text-sm uppercase">{cliente?.nombre || 'Cliente desconocido'}</p>
-                          <p className="text-[10px] text-slate-500 font-bold">
-                            📞 {cliente?.telefono || 'Sin teléfono'}
-                            {cliente?.servicios_config?.nombre && ` • ${cliente.servicios_config.nombre}`}
-                          </p>
-                          <p className="text-[10px] text-cyan-600 font-bold mt-0.5">
-                            📅 {new Date(abono.created_at).toLocaleString('es-MX', {
-                              day: '2-digit', month: 'short', year: 'numeric',
-                              hour: '2-digit', minute: '2-digit'
-                            })}
-                          </p>
-                          <p className="text-[9px] text-slate-400 font-bold uppercase mt-0.5">
-                            Folio: {abono.folio} • Método: {abono.metodo_pago}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-2xl font-black text-cyan-600">${Number(abono.monto).toLocaleString()}</p>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-
-            <div className="mt-6 pt-6 border-t border-slate-200">
-              <button
-                onClick={() => setIsAbonosRecientesOpen(false)}
-                className="w-full bg-slate-900 text-white py-3 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-slate-700 transition"
-              >
-                Cerrar
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* VISTA GASTOS */}
@@ -1444,7 +1291,7 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* MODAL DE HISTORIAL DE ABONOS (Por Cliente) */}
+      {/* MODAL DE HISTORIAL DE ABONOS (CON OPCIÓN DE ELIMINAR) */}
       {isAbonosModalOpen && clienteAbonos && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
           <div className="bg-white w-full max-w-3xl rounded-3xl p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
@@ -1479,7 +1326,7 @@ export default function AdminDashboard() {
             ) : (
               <div className="space-y-3">
                 {abonosCliente.map((abono) => (
-                  <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between">
+                  <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between group hover:border-rose-200 transition-colors">
                     <div className="flex items-center gap-4">
                       <div className="bg-emerald-100 p-3 rounded-xl">
                         <svg className="h-6 w-6 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1502,8 +1349,20 @@ export default function AdminDashboard() {
                         </p>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <p className="text-2xl font-black text-emerald-600">${Number(abono.monto).toLocaleString()}</p>
+                    <div className="flex items-center gap-4">
+                      <div className="text-right">
+                        <p className="text-2xl font-black text-emerald-600">${Number(abono.monto).toLocaleString()}</p>
+                      </div>
+                      {/* ✅ BOTÓN DE ELIMINAR ABONO */}
+                      <button
+                        onClick={() => eliminarAbono(abono.id)}
+                        className="p-2 text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                        title="Eliminar este abono"
+                      >
+                        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        </svg>
+                      </button>
                     </div>
                   </div>
                 ))}

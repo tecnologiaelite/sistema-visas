@@ -60,10 +60,10 @@ interface Abono {
   folio: string;
   created_at: string;
   // ✅ Interfaz actualizada para recibir los datos del cliente relacionado
-  clientes?: { 
-    nombre: string; 
-    telefono: string; 
-    servicios_config?: { nombre: string } | null 
+  clientes?: {
+    nombre: string;
+    telefono: string;
+    servicios_config?: { nombre: string } | null
   } | null;
 }
 
@@ -79,22 +79,22 @@ export default function AdminDashboard() {
     montoDeudores: 0,
     totalGastos: 0
   })
-  
+
   const [mounted, setMounted] = useState(false)
   const [clienteExpandido, setClienteExpandido] = useState<string | null>(null)
-  
+
   const [servicios, setServicios] = useState<Servicio[]>([])
   const [isServiciosModalOpen, setIsServiciosModalOpen] = useState(false)
   const [nuevoServicio, setNuevoServicio] = useState({ nombre: '', precio_base: '' })
-  
+
   const [fechaInicio, setFechaInicio] = useState('')
   const [fechaFin, setFechaFin] = useState('')
   const [busqueda, setBusqueda] = useState('')
-  
+
   const [mostrarSoloPendientes, setMostrarSoloPendientes] = useState(false)
   const [mostrarSoloFaltaCita, setMostrarSoloFaltaCita] = useState(false)
   const [mostrarSoloConPago, setMostrarSoloConPago] = useState(false)
-  
+
   const [asesorFiltro, setAsesorFiltro] = useState<string | null>(null)
   const [servicioFiltro, setServicioFiltro] = useState<number | null>(null)
   const [mostrarSoloDeudores, setMostrarSoloDeudores] = useState(false)
@@ -162,7 +162,7 @@ export default function AdminDashboard() {
 
       if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
       if (fechaFin) query = query.lte('fecha_registro', `${fechaFin}T23:59:59`)
-      
+
       query = query.order('fecha_registro', { ascending: false })
 
       const { data, error } = await query
@@ -185,7 +185,7 @@ export default function AdminDashboard() {
     const listaClientes = allData as unknown as Cliente[]
     const rec = listaClientes.reduce((acc, curr: any) => acc + (Number(curr.total_pagado) || 0), 0)
     const pen = listaClientes.reduce((acc, curr: any) => acc + (Number(curr.saldo_pendiente) || 0), 0)
-    
+
     const deudoresList = listaClientes.filter(c => (Number(c.saldo_pendiente) || 0) > 0)
     const deudoresCount = deudoresList.length
     const montoDeudores = deudoresList.reduce((acc, c) => acc + (Number(c.saldo_pendiente) || 0), 0)
@@ -203,7 +203,7 @@ export default function AdminDashboard() {
     const year = hoy.getFullYear()
     const month = hoy.getMonth()
     const ultimoDiaMes = new Date(year, month + 1, 0).getDate()
-    
+
     const inicioMes = `${year}-${String(month + 1).padStart(2, '0')}-01`
     const finMes = `${year}-${String(month + 1).padStart(2, '0')}-${ultimoDiaMes}`
 
@@ -212,7 +212,7 @@ export default function AdminDashboard() {
       .select('cantidad')
       .gte('fecha_pago', `${inicioMes}T00:00:00`)
       .lte('fecha_pago', `${finMes}T23:59:59`)
-    
+
     const totalGastos = gastosData?.reduce((acc, g: any) => acc + (Number(g.cantidad) || 0), 0) || 0
 
     setTotals({
@@ -268,7 +268,7 @@ export default function AdminDashboard() {
     }
 
     const { data, error } = await query.limit(100)
-    
+
     if (error) {
       console.error("Error al cargar abonos recientes:", error)
       return
@@ -282,7 +282,7 @@ export default function AdminDashboard() {
     })) as unknown as Abono[]
 
     setAbonosRecientes(abonosTransformados)
-    
+
     const total = abonosTransformados.reduce((acc, a) => acc + (Number(a.monto) || 0), 0)
     setTotalAbonosHoy(total)
     setCantidadAbonosHoy(abonosTransformados.length)
@@ -343,20 +343,20 @@ export default function AdminDashboard() {
     const coincideBusqueda =
       c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
       (c.usuarios?.nombre?.toLowerCase() || '').includes(busqueda.toLowerCase())
-    
+
     const montoPagadoReal = Number(c.total_pagado) || 0
     const tienePago = montoPagadoReal > 0
-    
+
     const coincideFiltroPendiente = mostrarSoloPendientes ? esDeudor(c) : true
     const coincideFiltroConPago = mostrarSoloConPago ? tienePago : true
     const coincideFaltaCita = mostrarSoloFaltaCita ? tieneFaltaDeCita(c) : true
-    
+
     const nombreAsesor = c.usuarios?.nombre || 'Sin Asignar'
     const coincideAsesor = asesorFiltro ? nombreAsesor === asesorFiltro : true
-    
+
     const coincideServicio = servicioFiltro ? c.tipo_servicio_id === servicioFiltro : true
     const coincideDeudor = mostrarSoloDeudores ? esDeudor(c) : true
-    
+
     return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio && coincideDeudor
   })
 
@@ -514,13 +514,13 @@ export default function AdminDashboard() {
       .select('*')
       .eq('cliente_id', cliente.id)
       .order('created_at', { ascending: false })
-    
+
     if (error) {
       console.error("Error al cargar abonos:", error)
       alert('Error al cargar el historial de abonos')
       return
     }
-    
+
     setAbonosCliente(data || [])
     setClienteAbonos(cliente)
     setIsAbonosModalOpen(true)
@@ -571,8 +571,8 @@ export default function AdminDashboard() {
             <div
               onClick={() => { if (hayFiltroFechas) { setFechaInicio(''); setFechaFin(''); } }}
               className={`bg-white p-4 md:p-5 rounded-2xl shadow-sm justify-center min-w-0 flex flex-col gap-2 transition-all cursor-pointer ${hayFiltroFechas
-                  ? 'border-2 border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50'
-                  : 'border-2 border-slate-100'
+                ? 'border-2 border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50'
+                : 'border-2 border-slate-100'
                 }`}
             >
               <div className="flex items-center justify-between">
@@ -787,12 +787,12 @@ export default function AdminDashboard() {
                   )}
                   {mostrarSoloDeudores && (
                     <span className="inline-block bg-red-100 text-red-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                       Solo deudores
+                      Solo deudores
                     </span>
                   )}
                   {hayFiltroFechas && (
                     <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-                        {fechaInicio || 'Inicio'} → {fechaFin || 'Hoy'}
+                      {fechaInicio || 'Inicio'} → {fechaFin || 'Hoy'}
                     </span>
                   )}
                 </h3>
@@ -984,20 +984,21 @@ export default function AdminDashboard() {
       )}
 
       {/* ✅ NUEVO MODAL: ABONOS RECIENTES */}
+      {/* ✅ NUEVO MODAL: ABONOS RECIENTES CORREGIDO */}
       {isAbonosRecientesOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md">
           <div className="bg-white w-full max-w-4xl rounded-3xl p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
             <button onClick={() => setIsAbonosRecientesOpen(false)} className="absolute top-6 right-6 text-slate-300 hover:text-rose-500">
               <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
-            
+
             <div className="mb-6">
               <h2 className="text-2xl font-black mb-2 uppercase italic text-slate-800">
                 💵 Abonos {fechaInicio ? 'del Periodo' : 'de Hoy'}
               </h2>
               <p className="text-sm font-bold text-slate-600">
-                {fechaInicio 
-                  ? `${fechaInicio} → ${fechaFin}` 
+                {fechaInicio
+                  ? `${fechaInicio} → ${fechaFin}`
                   : new Date().toLocaleDateString('es-MX', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
                 }
               </p>
@@ -1023,7 +1024,9 @@ export default function AdminDashboard() {
             ) : (
               <div className="space-y-3">
                 {abonosRecientes.map((abono: any) => {
+                  // ✅ CORRECCIÓN CLAVE: Acceder directamente al objeto clientes
                   const cliente = abono.clientes
+
                   return (
                     <div key={abono.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:bg-cyan-50 transition">
                       <div className="flex items-center gap-4 flex-1">
@@ -1033,12 +1036,15 @@ export default function AdminDashboard() {
                           </svg>
                         </div>
                         <div className="flex-1">
-                          {/* ✅ Ahora funciona correctamente gracias a la transformación */}
+                          {/* ✅ Ahora usamos cliente?.nombre directamente */}
                           <p className="font-black text-slate-800 text-sm uppercase">{cliente?.nombre || 'Cliente desconocido'}</p>
+
                           <p className="text-[10px] text-slate-500 font-bold">
                             📞 {cliente?.telefono || 'Sin teléfono'}
+                            {/* ✅ Acceso seguro a servicios_config anidado */}
                             {cliente?.servicios_config?.nombre && ` • ${cliente.servicios_config.nombre}`}
                           </p>
+
                           <p className="text-[10px] text-cyan-600 font-bold mt-0.5">
                             📅 {new Date(abono.created_at).toLocaleString('es-MX', {
                               day: '2-digit', month: 'short', year: 'numeric',

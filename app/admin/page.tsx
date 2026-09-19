@@ -200,13 +200,22 @@ export default function AdminDashboard() {
       return esVisa && (!c.fecha_cas || !c.fecha_consulado)
     }).length
 
-    // Calcular total de gastos del mes actual
-    const mesActual = new Date().toISOString().slice(0, 7)
+    // ✅ CORRECCIÓN: Calcular dinámicamente el último día del mes actual
+    const hoy = new Date()
+    const year = hoy.getFullYear()
+    const month = hoy.getMonth() // 0-11
+
+    // El día 0 del siguiente mes es el último día del mes actual
+    const ultimoDiaMes = new Date(year, month + 1, 0).getDate()
+
+    const inicioMes = `${year}-${String(month + 1).padStart(2, '0')}-01`
+    const finMes = `${year}-${String(month + 1).padStart(2, '0')}-${ultimoDiaMes}`
+
     const { data: gastosData } = await supabase
       .from('gastos')
       .select('cantidad')
-      .gte('fecha_pago', `${mesActual}-01`)
-      .lte('fecha_pago', `${mesActual}-31`)
+      .gte('fecha_pago', `${inicioMes}T00:00:00`)
+      .lte('fecha_pago', `${finMes}T23:59:59`)
 
     const totalGastos = gastosData?.reduce((acc, g: any) => acc + (Number(g.cantidad) || 0), 0) || 0
 

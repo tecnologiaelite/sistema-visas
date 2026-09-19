@@ -52,6 +52,7 @@ interface Gasto {
   tipo_nombre?: string;
 }
 
+// ✅ CORRECCIÓN: Interfaz Abono actualizada para reflejar que clientes puede ser null u objeto
 interface Abono {
   id: string;
   cliente_id: string;
@@ -229,7 +230,7 @@ export default function AdminDashboard() {
     setStats(Object.values(agrupado))
   }
 
-  // NUEVA FUNCIÓN: Cargar abonos recientes (para la tarjeta KPI)
+  // ✅ NUEVA FUNCIÓN: Cargar abonos recientes con correcciones
   async function cargarAbonosRecientes() {
     let query = supabase
       .from('abonos')
@@ -249,12 +250,13 @@ export default function AdminDashboard() {
       `)
       .order('created_at', { ascending: false })
 
-    // Si hay filtro de fechas activo en dashboard, usarlo; si no, usar hoy
+    // ✅ CORRECCIÓN: Verificar fechaInicio/fechaFin antes de decidir el rango
     if (fechaInicio && fechaFin) {
       query = query
         .gte('created_at', `${fechaInicio}T00:00:00`)
         .lte('created_at', `${fechaFin}T23:59:59`)
     } else {
+      // Si no hay filtro, usar hoy por defecto
       const hoy = new Date().toISOString().split('T')[0]
       query = query
         .gte('created_at', `${hoy}T00:00:00`)
@@ -268,7 +270,7 @@ export default function AdminDashboard() {
       return
     }
 
-    // Transformar los datos para que coincidan con la interfaz Abono
+    // ✅ CORRECCIÓN: Transformar datos para manejar el array de clientes
     // Supabase devuelve clientes como array [...] pero nuestra interfaz espera objeto único o null
     const abonosTransformados = (data || []).map((item: any) => ({
       ...item,
@@ -940,17 +942,17 @@ export default function AdminDashboard() {
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
                                     <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Estatus del Trámite</span>
                                     <span className="text-xs font-black text-slate-800 uppercase italic">
-                                      {c.estado_visa ? `⏳ ${c.estado_visa}` : '️ Sin estatus registrado'}
+                                      {c.estado_visa ? `⏳ ${c.estado_visa}` : '⚠️ Sin estatus registrado'}
                                     </span>
                                   </div>
                                   <div className="grid grid-cols-2 gap-2">
                                     <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_cas ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
                                       <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Cita CAS</span>
-                                      <span className={`text-xs font-bold ${!c.fecha_cas ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_cas || '⚠️ Sin asignar'}</span>
+                                      <span className={`text-xs font-bold ${!c.fecha_cas ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_cas || '️ Sin asignar'}</span>
                                     </div>
                                     <div className={`p-3 rounded-xl border shadow-sm text-center ${!c.fecha_consulado ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-100'}`}>
                                       <span className="text-[8px] font-black text-slate-400 uppercase block mb-0.5">Consulado</span>
-                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '️ Sin asignar'}</span>
+                                      <span className={`text-xs font-bold ${!c.fecha_consulado ? 'text-amber-700' : 'text-slate-700'}`}>{c.fecha_consulado || '⚠️ Sin asignar'}</span>
                                     </div>
                                   </div>
                                 </div>
@@ -1028,6 +1030,7 @@ export default function AdminDashboard() {
                           </svg>
                         </div>
                         <div className="flex-1">
+                          {/* ✅ Ahora funciona correctamente gracias a la transformación */}
                           <p className="font-black text-slate-800 text-sm uppercase">{cliente?.nombre || 'Cliente desconocido'}</p>
                           <p className="text-[10px] text-slate-500 font-bold">
                             📞 {cliente?.telefono || 'Sin teléfono'}

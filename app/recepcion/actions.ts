@@ -1,151 +1,289 @@
 'use server'
-import { createClient } from '@/utils/supabase/server'
+
 import { revalidatePath } from 'next/cache'
+import { createClient } from '@/utils/supabase/server'
+import { createAdminClient } from '@/utils/supabase/admin'
+import {
+  createMovementRequest,
+  hashMovementToken,
+  requireReceptionSession,
+} from '@/utils/movement-authorizations'
+
+function parseJsonArray(formData: FormData, field: string) {
+  const value = formData.get(field)
+  if (typeof value !== 'string' || !value) return []
+
+  const parsed: unknown = JSON.parse(value)
+  if (!Array.isArray(parsed)) {
+    throw new Error(`El campo ${field} no tiene un formato válido.`)
+  }
+  return parsed
+}
 
 export async function registrarCliente(formData: FormData) {
+  const session = await requireReceptionSession()
   const supabase = await createClient()
-  const id = formData.get('id') as string | null;
+  const id = String(formData.get('id') || '').trim() || null
 
   const dataCliente = {
-    nombre: formData.get('nombre') as string,
-    telefono: formData.get('telefono') as string || null,
-    correo: formData.get('correo') as string || null,
-    edad: formData.get('edad') ? parseInt(formData.get('edad') as string) : null,
-    sexo: formData.get('sexo') as string || null,
-    agente_id: formData.get('agente_id') as string || null,
-    costo_total: parseFloat(formData.get('costo_total') as string) || 0,
-    notas: formData.get('notas') as string || null,
-    // NUEVO: Flags de "No aplica"
+    nombre: String(formData.get('nombre') || '').trim(),
+    telefono: String(formData.get('telefono') || '').trim() || null,
+    correo: String(formData.get('correo') || '').trim() || null,
+    edad: formData.get('edad') ? Number.parseInt(String(formData.get('edad')), 10) : null,
+    sexo: String(formData.get('sexo') || '') || null,
+    agente_id: String(formData.get('agente_id') || '') || null,
+    costo_total: Number.parseFloat(String(formData.get('costo_total') || '0')) || 0,
+    notas: String(formData.get('notas') || '').trim() || null,
     no_aplica_cas: formData.get('no_aplica_cas') === 'true',
     no_aplica_consulado: formData.get('no_aplica_consulado') === 'true',
-    ...(!id && { 
-      total_pagado: 0, 
-      estado_visa: 'Pendiente' 
-    })
   }
 
-  let clienteId = id;
+  if (!dataCliente.nombre || !Number.isFinite(dataCliente.costo_total) || dataCliente.costo_total < 0) {
+    return { success: false, error: 'Revisa el nombre y el costo total del cliente.' }
+  }
 
   if (id) {
-    const { error } = await supabase.from('clientes').update(dataCliente).eq('id', id);
-    if (error) return { success: false, error: error.message };
-  } else {
-    const { data, error } = await supabase.from('clientes').insert([dataCliente]).select('id').single();
-    if (error) return { success: false, error: error.message };
-    clienteId = data.id;
-  }
-
-  const serviciosJson = formData.get('servicios_json') as string;
-  if (serviciosJson) {
     try {
-      const servicios = JSON.parse(serviciosJson);
-      if (id) {
-        await supabase.from('cliente_servicios').delete().eq('cliente_id', clienteId);
+      const servicios = parseJsonArray(formData, 'servicios_json')
+        .filter((item) => String((item as Record<string, unknown>).servicio_id || '').trim() !== '')
+        .map((item) => {
+        const servicio = item as Record<string, unknown>
+        const servicioId = Number.parseInt(String(servicio.servicio_id || ''), 10)
+        if (!Number.isInteger(servicioId) || servicioId <= 0) {
+          throw new Error('Hay un servicio con identificador inválido.')
+        }
+        return {
+          servicio_id: servicioId,
+          fecha_cas: String(servicio.fecha_cas || '') || null,
+          fecha_consulado: String(servicio.fecha_consulado || '') || null,
+          no_aplica_cas: Boolean(servicio.no_aplica_cas),
+          no_aplica_consulado: Boolean(servicio.no_aplica_consulado),
+        }
+        })
+      const familiares = parseJsonArray(formData, 'familiares_json').map((item) => {
+        const familiar = item as Record<string, unknown>
+        const nombre = String(familiar.nombre || '').trim()
+        if (!nombre) return null
+        const edad = String(familiar.edad || '').trim()
+        return {
+          nombre,
+          parentesco: String(familiar.parentesco || '').trim() || null,
+          edad: edad ? Number.parseInt(edad, 10) : null,
+          sexo: String(familiar.sexo || '') || null,
+        }
+      }).filter((familiar): familiar is NonNullable<typeof familiar> => familiar !== null)
+
+      const supabaseAdmin = createAdminClient()
+      const { data: clienteActual, error: errorCliente } = await supabaseAdmin
+        .from('clientes')
+        .select('id, nombre')
+        .eq('id', id)
+        .maybeSingle()
+
+      if (errorCliente) {
+        console.error('Error al consultar el cliente para editar:', errorCliente.message)
+        return { success: false, error: 'No se pudo verificar el expediente seleccionado.' }
       }
-      if (servicios.length > 0) {
-        const serviciosConCliente = servicios.map((s: any) => ({
-          cliente_id: clienteId,
-          servicio_id: parseInt(s.servicio_id),
-          fecha_cas: s.fecha_cas || null,
-          fecha_consulado: s.fecha_consulado || null,
-          no_aplica_cas: s.no_aplica_cas || false,
-          no_aplica_consulado: s.no_aplica_consulado || false
-        }));
-        await supabase.from('cliente_servicios').insert(serviciosConCliente);
+      if (!clienteActual) return { success: false, error: 'El cliente seleccionado ya no existe.' }
+
+      const authorizationRequestId = await createMovementRequest(
+        session,
+        'editar_cliente',
+        { clienteId: id, cliente: dataCliente, servicios, familiares },
+        {
+          cliente: dataCliente.nombre,
+          clienteAnterior: clienteActual.nombre,
+          cambios: dataCliente,
+          servicios,
+          familiares,
+        },
+      )
+
+      revalidatePath('/recepcion')
+      revalidatePath('/admin/autorizaciones')
+      return { success: true, authorizationRequestId }
+    } catch (error) {
+      console.error('Error al solicitar autorización para editar cliente:', error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'No se pudo crear la solicitud de autorización.',
       }
-    } catch (e) {
-      console.error("Error al procesar servicios:", e);
     }
   }
 
-  const familiaresJson = formData.get('familiares_json') as string;
-  if (familiaresJson) {
+  const { data: cliente, error } = await supabase
+    .from('clientes')
+    .insert([{
+      ...dataCliente,
+      total_pagado: 0,
+      estado_visa: 'Pendiente',
+    }])
+    .select('id')
+    .single()
+
+  if (error) {
+    console.error('Error al registrar cliente:', error.message)
+    return { success: false, error: error.message }
+  }
+
+  const serviciosJson = formData.get('servicios_json')
+  if (typeof serviciosJson === 'string' && serviciosJson) {
     try {
-      const familiares = JSON.parse(familiaresJson);
-      if (id) {
-        await supabase.from('cliente_familiares').delete().eq('cliente_id', clienteId);
+      const servicios = parseJsonArray(formData, 'servicios_json')
+      const serviciosConCliente = servicios.map((item) => {
+        const servicio = item as Record<string, unknown>
+        return {
+          cliente_id: cliente.id,
+          servicio_id: Number.parseInt(String(servicio.servicio_id), 10),
+          fecha_cas: servicio.fecha_cas || null,
+          fecha_consulado: servicio.fecha_consulado || null,
+          no_aplica_cas: servicio.no_aplica_cas || false,
+          no_aplica_consulado: servicio.no_aplica_consulado || false,
+        }
+      })
+      if (serviciosConCliente.length > 0) {
+        const { error: errorServicios } = await supabase.from('cliente_servicios').insert(serviciosConCliente)
+        if (errorServicios) {
+          console.error('Error al registrar servicios del cliente:', errorServicios.message)
+          return { success: false, error: 'El cliente se registró, pero no se pudieron guardar sus servicios.' }
+        }
       }
-      if (familiares.length > 0) {
-        const familiaresConCliente = familiares.map((f: any) => ({
-          cliente_id: clienteId,
-          nombre: f.nombre,
-          parentesco: f.parentesco,
-          edad: f.edad ? parseInt(f.edad) : null,
-          sexo: f.sexo
-        }));
-        await supabase.from('cliente_familiares').insert(familiaresConCliente);
+    } catch (error) {
+      console.error('Error al procesar servicios del cliente:', error)
+      return { success: false, error: 'El cliente se registró, pero sus servicios tienen un formato inválido.' }
+    }
+  }
+
+  const familiaresJson = formData.get('familiares_json')
+  if (typeof familiaresJson === 'string' && familiaresJson) {
+    try {
+      const familiares = parseJsonArray(formData, 'familiares_json')
+      const familiaresConCliente = familiares.map((item) => {
+        const familiar = item as Record<string, unknown>
+        const edad = String(familiar.edad || '').trim()
+        return {
+          cliente_id: cliente.id,
+          nombre: String(familiar.nombre || '').trim(),
+          parentesco: String(familiar.parentesco || '').trim() || null,
+          edad: edad ? Number.parseInt(edad, 10) : null,
+          sexo: String(familiar.sexo || '') || null,
+        }
+      }).filter((familiar) => familiar.nombre)
+      if (familiaresConCliente.length > 0) {
+        const { error: errorFamiliares } = await supabase.from('cliente_familiares').insert(familiaresConCliente)
+        if (errorFamiliares) {
+          console.error('Error al registrar familiares del cliente:', errorFamiliares.message)
+          return { success: false, error: 'El cliente se registró, pero no se pudieron guardar sus familiares.' }
+        }
       }
-    } catch (e) {
-      console.error("Error al procesar familiares:", e);
+    } catch (error) {
+      console.error('Error al procesar familiares del cliente:', error)
+      return { success: false, error: 'El cliente se registró, pero sus familiares tienen un formato inválido.' }
     }
   }
 
   revalidatePath('/recepcion')
   return { success: true }
-}
-
-export async function registrarAbono(clienteId: string, monto: number, metodoPago: string = 'Efectivo') {
-  const supabase = await createClient()
-  
-  const { data: cliente, error: errorCliente } = await supabase
-    .from('clientes')
-    .select('id, nombre, telefono, costo_total, total_pagado')
-    .eq('id', clienteId)
-    .single()
-  
-  if (errorCliente || !cliente) return { success: false, error: 'Cliente no encontrado' }
-  
-  const saldoAnterior = (cliente.costo_total || 0) - (cliente.total_pagado || 0)
-  const nuevoTotalPagado = (cliente.total_pagado || 0) + monto
-  const nuevoSaldo = (cliente.costo_total || 0) - nuevoTotalPagado
-  
-  const folio = `RV-${Date.now().toString().slice(-8)}`
-  
-  const { data: { user } } = await supabase.auth.getUser()
-  
-  const { error: errorAbono } = await supabase.from('abonos').insert([{
-    cliente_id: clienteId,
-    monto: monto,
-    metodo_pago: metodoPago,
-    folio: folio,
-    usuario_id: user?.id || null
-  }])
-  
-  if (errorAbono) return { success: false, error: errorAbono.message }
-  
-  const { error: errorUpdate } = await supabase
-    .from('clientes')
-    .update({ total_pagado: nuevoTotalPagado })
-    .eq('id', clienteId)
-  
-  if (errorUpdate) return { success: false, error: errorUpdate.message }
-  
-  revalidatePath('/recepcion')
-  
-  return { 
-    success: true, 
-    recibo: {
-      folio,
-      fecha: new Date().toISOString(),
-      cliente: {
-        nombre: cliente.nombre,
-        telefono: cliente.telefono
-      },
-      costoTotal: cliente.costo_total || 0,
-      saldoAnterior,
-      montoAbonado: monto,
-      nuevoSaldo,
-      metodoPago
-    }
-  }
 }
 
 export async function eliminarCliente(clienteId: string) {
-  const supabase = await createClient()
-  const { error } = await supabase.from('clientes').delete().eq('id', clienteId)
-  
-  if (error) return { success: false, error: error.message }
-  
+  const session = await requireReceptionSession()
+  const id = clienteId.trim()
+  if (!id) return { success: false, error: 'Selecciona un cliente válido.' }
+
+  const supabase = createAdminClient()
+  const { data: cliente, error } = await supabase
+    .from('clientes')
+    .select('id, nombre')
+    .eq('id', id)
+    .maybeSingle()
+
+  if (error) {
+    console.error('Error al consultar el cliente para eliminar:', error.message)
+    return { success: false, error: 'No se pudo verificar el expediente seleccionado.' }
+  }
+  if (!cliente) return { success: false, error: 'El cliente seleccionado ya no existe.' }
+
+  const authorizationRequestId = await createMovementRequest(
+    session,
+    'eliminar_cliente',
+    { clienteId: id },
+    { cliente: cliente.nombre },
+  )
+
   revalidatePath('/recepcion')
-  return { success: true }
+  revalidatePath('/admin/autorizaciones')
+  return { success: true, authorizationRequestId }
+}
+
+export async function solicitarPago(formData: FormData) {
+  const session = await requireReceptionSession()
+  const clienteId = String(formData.get('cliente_id') || '').trim()
+  const monto = Number.parseFloat(String(formData.get('monto') || ''))
+  const metodoPago = String(formData.get('metodo') || 'Efectivo')
+  const metodosPermitidos = ['Efectivo', 'Transferencia', 'Tarjeta']
+
+  if (!clienteId || !Number.isFinite(monto) || monto <= 0 || !metodosPermitidos.includes(metodoPago)) {
+    return { success: false, error: 'Los datos del pago no son válidos.' }
+  }
+
+  const supabase = createAdminClient()
+  const { data: cliente, error } = await supabase
+    .from('clientes')
+    .select('id, nombre')
+    .eq('id', clienteId)
+    .maybeSingle()
+
+  if (error) {
+    console.error('Error al consultar el cliente para pago:', error.message)
+    return { success: false, error: 'No se pudo verificar el cliente seleccionado.' }
+  }
+  if (!cliente) return { success: false, error: 'El cliente seleccionado ya no existe.' }
+
+  let authorizationRequestId: string
+  try {
+    authorizationRequestId = await createMovementRequest(
+      session,
+      'pago',
+      { clienteId, monto, metodoPago, fechaPago: new Date().toISOString() },
+      { cliente: cliente.nombre, monto, metodoPago },
+    )
+  } catch (requestError) {
+    console.error('Error al crear solicitud de autorización de pago:', requestError)
+    return { success: false, error: 'No se pudo crear la solicitud de autorización.' }
+  }
+
+  revalidatePath('/admin/autorizaciones')
+  return { success: true, authorizationRequestId }
+}
+
+export async function completarAutorizacion(requestId: string, formData: FormData) {
+  const session = await requireReceptionSession()
+  const token = String(formData.get('token') || '')
+
+  let tokenHash: string
+  try {
+    tokenHash = hashMovementToken(token)
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'El token no tiene un formato válido.',
+    }
+  }
+
+  const supabase = createAdminClient()
+  const { data, error } = await supabase.rpc('complete_movement_authorization', {
+    p_request_id: requestId,
+    p_requested_by: session.id,
+    p_token_hash: tokenHash,
+  })
+
+  if (error) {
+    return { success: false, error: error.message }
+  }
+
+  revalidatePath('/recepcion')
+  revalidatePath('/recepcion/pagos')
+  revalidatePath('/admin')
+  return { success: true, result: data }
 }

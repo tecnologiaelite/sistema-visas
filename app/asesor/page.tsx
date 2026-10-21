@@ -109,6 +109,10 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
   // 5. Server Action: Crear Cliente (CON SERVICIOS Y FAMILIARES)
   async function crearCliente(formData: FormData) {
     'use server'
+    const actionSession = await getSession();
+    if (!actionSession || actionSession.rol !== 'asesor') {
+      redirect('/login');
+    }
     const supabase = await createClient();
     try {
       const costoTotal = parseFloat(formData.get('costo_total') as string) || 0;
@@ -124,7 +128,7 @@ export default async function AsesorPage({ searchParams }: AsesorPageProps) {
         total_pagado: 0,
         estado_visa: 'Proceso',
         notas: formData.get('notas') ? (formData.get('notas') as string).toUpperCase().trim() : '',
-        agente_id: session.id,
+        agente_id: actionSession.id,
       };
 
       const { data: clienteData, error: errorCliente } = await supabase

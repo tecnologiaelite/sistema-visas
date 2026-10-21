@@ -22,6 +22,9 @@ export async function login(formData: FormData) {
   if (error || !user) {
     redirect('/login?error=invalid-credentials')
   }
+  if (!['admin', 'recepcion', 'asesor'].includes(user.rol)) {
+    redirect('/login?error=invalid-credentials')
+  }
 
   // 3. Preparamos la sesión
   const expires = new Date(Date.now() + 24 * 60 * 60 * 1000)

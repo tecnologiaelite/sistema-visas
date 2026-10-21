@@ -2,6 +2,7 @@
 'use client'
 
 import { useState } from 'react'
+import { useRouter } from 'next/navigation'
 
 interface ServicioItem { id: number; nombre: string }
 interface AsesorItem { id: string; nombre: string }
@@ -14,6 +15,7 @@ interface ModalAltaClienteProps {
 }
 
 export default function ModalAltaCliente({ cliente, servicios, asesores, action }: ModalAltaClienteProps) {
+  const router = useRouter()
   const modalId = cliente ? `modal-edit-${cliente.id}` : 'modal-alta-new';
   
   const [serviciosSeleccionados, setServiciosSeleccionados] = useState<any[]>(
@@ -92,9 +94,20 @@ export default function ModalAltaCliente({ cliente, servicios, asesores, action 
             action={async (fd) => {
               fd.set('servicios_json', JSON.stringify(serviciosSeleccionados));
               fd.set('familiares_json', JSON.stringify(familiares));
-              await action(fd);
-              const m = document.getElementById(modalId);
-              if (m) m.classList.add('hidden');
+              const result = await action(fd);
+              if (!result?.success) {
+                alert(`Error al guardar: ${result?.error || 'No se pudo completar la solicitud.'}`);
+                return;
+              }
+              if (result.authorizationRequestId) {
+                alert('Solicitud de edición enviada al administrador. Los cambios se aplicarán al ingresar el token aprobado.');
+                const m = document.getElementById(modalId);
+                if (m) m.classList.add('hidden');
+                router.refresh();
+              } else {
+                const m = document.getElementById(modalId);
+                if (m) m.classList.add('hidden');
+              }
             }}
             className="space-y-5"
           >

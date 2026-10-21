@@ -2,11 +2,13 @@
 import { createClient } from '@/utils/supabase/server';
 import { getSession } from '@/utils/auth';
 import { redirect } from 'next/navigation';
-import { registrarCliente, registrarAbono, eliminarCliente } from '@/app/recepcion/actions';
+import { registrarCliente, eliminarCliente } from '@/app/recepcion/actions';
 import ModalAltaRecepcion from '@/components/ModalAltaRecepcion';
 import ModalAltaCliente from '@/components/ModalAltaCliente';
 import AccionesCaja from '@/components/AccionesCaja';
 import BotonEliminarCliente from '@/components/BotonEliminarCliente';
+import AutorizacionesRecepcion from '@/components/AutorizacionesRecepcion';
+import { getReceptionMovementRequests } from '@/utils/movement-authorizations';
 
 interface RecepcionPageProps {
   searchParams: Promise<{ q?: string; start?: string; end?: string; falta_cita?: string }>;
@@ -52,6 +54,7 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
   if (!session || (session.rol !== 'recepcion' && session.rol !== 'admin')) {
     redirect('/login');
   }
+  const solicitudesAutorizacion = await getReceptionMovementRequests();
 
   const supabase = await createClient();
 
@@ -83,23 +86,12 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
     ? clientes?.filter(c => tieneFaltaDeCita(c))
     : clientes;
 
-  // 4. Server Action intermedia para pasar al componente de caja
-  async function manejarAbonoForm(formData: FormData) {
-    'use server'
-    const clienteId = formData.get('cliente_id') as string;
-    const monto = parseFloat(formData.get('monto') as string) || 0;
-    if (clienteId && monto > 0) {
-      await registrarAbono(clienteId, monto);
-    }
-  }
-
-  // 5. Server Action intermedia para ELIMINAR cliente
+  // Server Action intermedia para solicitar autorización de eliminación.
   async function manejarEliminarForm(formData: FormData) {
     'use server'
-    const clienteId = formData.get('cliente_id') as string;
-    if (clienteId) {
-      await eliminarCliente(clienteId);
-    }
+    const clienteId = String(formData.get('cliente_id') || '').trim();
+    if (!clienteId) return { success: false, error: 'Selecciona un cliente válido.' };
+    return await eliminarCliente(clienteId);
   }
 
   return (
@@ -116,6 +108,8 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
           action={registrarCliente} 
         />
       </header>
+
+      <AutorizacionesRecepcion solicitudes={solicitudesAutorizacion} />
 
       {/* FILTROS DE BÚSQUEDA - FORMULARIO */}
       <form method="GET" className="grid grid-cols-1 md:grid-cols-12 gap-4 bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm items-end">
@@ -302,7 +296,6 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                             telefono={c.telefono}
                             saldoRestante={saldoRestante}
                             esCompleto={esCompleto}
-                            manejarAbonoAction={manejarAbonoForm}
                           />
                           <BotonEliminarCliente 
                             clienteId={c.id}

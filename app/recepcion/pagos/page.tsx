@@ -1,9 +1,22 @@
 // app/recepcion/pagos/page.tsx
 import { createClient } from '@/utils/supabase/server';
 import { redirect } from 'next/navigation';
+import { solicitarPago } from '@/app/recepcion/actions';
+import { getReceptionMovementRequests } from '@/utils/movement-authorizations';
+import AutorizacionesRecepcion from '@/components/AutorizacionesRecepcion';
+import { getSession } from '@/utils/auth';
 
-export default async function RegistroPagos() {
+interface RegistroPagosProps {
+  searchParams: Promise<{ error?: string; solicitud?: string }>;
+}
+
+export default async function RegistroPagos({ searchParams }: RegistroPagosProps) {
+  const session = await getSession();
+  if (!session || (session.rol !== 'recepcion' && session.rol !== 'admin')) redirect('/login');
+
   const supabase = await createClient();
+  const sParams = await searchParams;
+  const solicitudesAutorizacion = await getReceptionMovementRequests();
 
   // Traemos los clientes que aún tienen saldo pendiente
   const { data: clientes } = await supabase
@@ -13,29 +26,29 @@ export default async function RegistroPagos() {
 
   async function registrarAbono(formData: FormData) {
     'use server'
-    const supabase = await createClient();
-    
-    const pago = {
-      cliente_id: formData.get('cliente_id'),
-      monto: parseFloat(formData.get('monto') as string),
-      metodo_pago: formData.get('metodo'),
-      fecha_pago: new Date().toISOString(),
-    };
-
-    const { error } = await supabase.from('pagos').insert([pago]);
-
-    if (error) {
-      console.error("Error al registrar pago:", error.message);
-      return;
+    const result = await solicitarPago(formData);
+    if (!result.success) {
+      redirect(`/recepcion/pagos?error=${encodeURIComponent(result.error || 'No se pudo solicitar autorización.')}`);
     }
-
-    // Redirigir a la lista de clientes para ver el saldo actualizado
-    redirect('/recepcion');
+    redirect(`/recepcion/pagos?solicitud=${encodeURIComponent(result.authorizationRequestId || '')}`);
   }
 
   return (
     <div className="p-10 max-w-lg mx-auto bg-white shadow-xl rounded-2xl border border-gray-100">
       <h1 className="text-2xl font-bold text-gray-800 mb-6">Registrar Abono / Pago</h1>
+      {sParams.solicitud && (
+        <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm font-bold text-emerald-800">
+          Solicitud enviada al administrador. El pago no se registrará hasta que sea aprobado y confirmes el token.
+        </p>
+      )}
+      {sParams.error && (
+        <p role="alert" className="mb-4 rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700">
+          {sParams.error}
+        </p>
+      )}
+      <div className="mb-6">
+        <AutorizacionesRecepcion solicitudes={solicitudesAutorizacion} />
+      </div>
       
       <form action={registrarAbono} className="flex flex-col gap-5">
         <div>

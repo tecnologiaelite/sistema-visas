@@ -1,5 +1,16 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Configuración de autorizaciones de movimientos
+
+Configura estas variables únicamente en el entorno del servidor:
+
+- `SESSION_SECRET`: secreto aleatorio de al menos 32 caracteres para firmar las sesiones.
+- `SUPABASE_SERVICE_ROLE_KEY`: clave `service_role` de Supabase. No debe tener prefijo `NEXT_PUBLIC_` ni exponerse al navegador.
+
+Aplica la migración `supabase/migrations/202610210001_movement_authorizations.sql` en el proyecto Supabase antes de iniciar la aplicación. La migración crea la tabla de solicitudes y la función transaccional que valida el token y ejecuta la operación autorizada.
+
+Los tokens se muestran una sola vez al administrador, son de un solo uso y expiran en 15 minutos. Después de cambiar `SESSION_SECRET`, las sesiones activas anteriores dejan de ser válidas y cada usuario deberá iniciar sesión nuevamente.
+
 ## Getting Started
 
 First, run the development server:

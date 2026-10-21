@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef } from 'react';
-import ReciboPago from './ReciboPago';
+import { useRouter } from 'next/navigation';
 
 interface AccionesCajaProps {
   clienteId: string;
@@ -9,16 +9,16 @@ interface AccionesCajaProps {
   telefono: string | null;
   saldoRestante: number;
   esCompleto: boolean;
-  manejarAbonoAction: (formData: FormData) => Promise<any>;
 }
 
 export default function AccionesCaja({ 
-  clienteId, clienteNombre, telefono, saldoRestante, esCompleto, manejarAbonoAction 
+  clienteId, clienteNombre, telefono, saldoRestante, esCompleto
 }: AccionesCajaProps) {
+  const router = useRouter();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPending, setIsPending] = useState(false);
-  const [reciboData, setReciboData] = useState<any>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const montoRef = useRef<HTMLInputElement>(null);
   const metodoRef = useRef<HTMLSelectElement>(null);
 
@@ -38,10 +38,10 @@ export default function AccionesCaja({
     }
 
     setError('');
+    setNotice('');
     setIsPending(true);
     
     try {
-      // Llamar directamente a la acción del servidor
       const response = await fetch('/api/abono', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -49,23 +49,15 @@ export default function AccionesCaja({
       });
       const result = await response.json();
       
-      if (result.success && result.recibo) {
-        setReciboData(result.recibo);
+      if (response.ok && result.success && result.authorizationRequestId) {
+        setNotice('Solicitud enviada al administrador. El abono se registrará cuando se apruebe y confirmes el token.');
         setIsModalOpen(false);
+        router.refresh();
       } else {
         setError(result.error || 'Error al registrar el abono');
       }
-    } catch (e) {
-      // Fallback: usar la Server Action directamente
-      const fd = new FormData();
-      fd.set('cliente_id', clienteId);
-      fd.set('monto', monto.toString());
-      fd.set('metodo_pago', metodoPago);
-      await manejarAbonoAction(fd);
-      
-      // Como no tenemos el recibo del fallback, cerramos el modal
-      setIsModalOpen(false);
-      alert(`Abono de $${monto} registrado correctamente`);
+    } catch {
+      setError('No se pudo contactar al servidor. La operación no se registró; inténtalo de nuevo.');
     } finally {
       setIsPending(false);
     }
@@ -73,6 +65,14 @@ export default function AccionesCaja({
 
   return (
     <>
+      {notice && (
+        <span
+          role="status"
+          className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl bg-indigo-900 px-4 py-3 text-xs font-bold text-white shadow-lg"
+        >
+          {notice}
+        </span>
+      )}
       <button
         onClick={() => setIsModalOpen(true)}
         disabled={esCompleto}
@@ -177,13 +177,6 @@ export default function AccionesCaja({
         </div>
       )}
 
-      {/* MODAL DE RECIBO */}
-      {reciboData && (
-        <ReciboPago 
-          datos={reciboData} 
-          onClose={() => setReciboData(null)} 
-        />
-      )}
     </>
   );
 }

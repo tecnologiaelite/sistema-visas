@@ -10,6 +10,7 @@ import BotonEliminarCliente from '@/components/BotonEliminarCliente';
 import AutorizacionesRecepcion from '@/components/AutorizacionesRecepcion';
 import HistorialRecibosCliente from '@/components/HistorialRecibosCliente';
 import { getReceptionMovementRequests } from '@/utils/movement-authorizations';
+import { createAdminClient } from '@/utils/supabase/admin';
 
 interface RecepcionPageProps {
   searchParams: Promise<{ q?: string; start?: string; end?: string; falta_cita?: string }>;
@@ -96,13 +97,14 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
   const recibosPorCliente = new Map<string, ReciboCliente[]>();
 
   if (clienteIds.length > 0) {
+    const supabaseAdmin = createAdminClient();
     const [{ data: abonos, error: errorAbonos }, { data: pagos, error: errorPagos }] = await Promise.all([
-      supabase
+      supabaseAdmin
       .from('abonos')
       .select('id, cliente_id, monto, metodo_pago, folio, created_at')
       .in('cliente_id', clienteIds)
       .order('created_at', { ascending: true }),
-      supabase
+      supabaseAdmin
         .from('pagos')
         .select('id, cliente_id, monto, metodo_pago, fecha_pago')
         .in('cliente_id', clienteIds)

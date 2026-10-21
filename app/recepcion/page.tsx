@@ -98,47 +98,98 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
 
   if (clienteIds.length > 0) {
     const supabaseAdmin = createAdminClient();
-    const [{ data: abonos, error: errorAbonos }, { data: pagos, error: errorPagos }] = await Promise.all([
-      supabaseAdmin
-      .from('abonos')
-      .select('id, cliente_id, monto, metodo_pago, folio, created_at')
-      .in('cliente_id', clienteIds)
-      .order('created_at', { ascending: true }),
-      supabaseAdmin
-        .from('pagos')
-        .select('id, cliente_id, monto, metodo_pago, fecha_pago')
-        .in('cliente_id', clienteIds)
-        .order('fecha_pago', { ascending: true }),
-    ]);
+    const movimientos: {
+      id: string;
+      clienteId: string;
+      monto: number;
+      metodoPago: string | null;
+      folio: string;
+      fecha: string;
+    }[] = [];
+    const tamanoLoteClientes = 50;
+    const tamanoPaginaMovimientos = 500;
 
-    if (errorAbonos) {
-      console.error('Error al cargar el historial de recibos de recepción:', errorAbonos.message);
-      throw new Error('No se pudo cargar el historial de recibos de pago.');
+    for (let inicioLote = 0; inicioLote < clienteIds.length; inicioLote += tamanoLoteClientes) {
+      const idsLote = clienteIds.slice(inicioLote, inicioLote + tamanoLoteClientes);
+      let desde = 0;
+      let hayMasAbonos = true;
+
+      while (hayMasAbonos) {
+        const { data: abonos, error } = await supabaseAdmin
+          .from('abonos')
+          .select('id, cliente_id, monto, metodo_pago, folio, created_at')
+          .in('cliente_id', idsLote)
+          .order('created_at', { ascending: true })
+          .range(desde, desde + tamanoPaginaMovimientos - 1);
+
+        if (error) {
+          console.error('Error al cargar el historial de recibos de recepción:', {
+            message: error.message,
+            code: error.code,
+            details: error.details,
+            hint: error.hint,
+          });
+          throw new Error('No se pudo cargar el historial de recibos de pago.');
+        }
+
+        for (const abono of abonos || []) {
+          movimientos.push({
+            id: String(abono.id),
+            clienteId: abono.cliente_id,
+            monto: Number(abono.monto) || 0,
+            metodoPago: abono.metodo_pago,
+            folio: abono.folio || String(abono.id),
+            fecha: abono.created_at,
+          });
+        }
+
+        hayMasAbonos = (abonos?.length || 0) === tamanoPaginaMovimientos;
+        desde += tamanoPaginaMovimientos;
+      }
+
+      desde = 0;
+      let hayMasPagos = true;
+
+      while (hayMasPagos) {
+        const { data: pagos, error } = await supabaseAdmin
+          .from('pagos')
+          .select('id, cliente_id, monto, metodo_pago, fecha_pago')
+          .in('cliente_id', idsLote)
+          .order('fecha_pago', { ascending: true })
+          .range(desde, desde + tamanoPaginaMovimientos - 1);
+
+        if (error) {
+          console.error('Error al cargar los pagos de recepción:', {
+            message: error.message,
+            code: error.code,
+            details: error.details,
+            hint: error.hint,
+          });
+          throw new Error('No se pudo cargar el historial de pagos.');
+        }
+
+        for (const pago of pagos || []) {
+          movimientos.push({
+            id: String(pago.id),
+            clienteId: pago.cliente_id,
+            monto: Number(pago.monto) || 0,
+            metodoPago: pago.metodo_pago,
+            folio: `PG-${String(pago.id).slice(-8).toUpperCase()}`,
+            fecha: pago.fecha_pago,
+          });
+        }
+
+        hayMasPagos = (pagos?.length || 0) === tamanoPaginaMovimientos;
+        desde += tamanoPaginaMovimientos;
+      }
     }
-    if (errorPagos) {
-      console.error('Error al cargar los pagos de recepción:', errorPagos.message);
-      throw new Error('No se pudo cargar el historial de pagos.');
-    }
+
+    movimientos.sort((a, b) => {
+      const diferenciaFecha = new Date(a.fecha).getTime() - new Date(b.fecha).getTime();
+      return diferenciaFecha || a.id.localeCompare(b.id);
+    });
 
     const clientesPorId = new Map((clientes || []).map((cliente) => [cliente.id, cliente]));
-    const movimientos = [
-      ...(abonos || []).map((abono) => ({
-        id: String(abono.id),
-        clienteId: abono.cliente_id,
-        monto: abono.monto,
-        metodoPago: abono.metodo_pago,
-        folio: abono.folio,
-        fecha: abono.created_at,
-      })),
-      ...(pagos || []).map((pago) => ({
-        id: String(pago.id),
-        clienteId: pago.cliente_id,
-        monto: pago.monto,
-        metodoPago: pago.metodo_pago,
-        folio: `PG-${String(pago.id).slice(-8).toUpperCase()}`,
-        fecha: pago.fecha_pago,
-      })),
-    ].sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime());
 
     for (const movimiento of movimientos) {
       const cliente = clientesPorId.get(movimiento.clienteId);
@@ -151,7 +202,7 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
       const saldoAnterior = costoTotal - totalAbonadoAnterior;
 
       recibos.push({
-        folio: movimiento.folio || movimiento.id,
+        folio: movimiento.folio,
         fecha: movimiento.fecha,
         cliente: { nombre: cliente.nombre, telefono: cliente.telefono },
         costoTotal,

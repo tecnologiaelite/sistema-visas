@@ -12,11 +12,36 @@ interface DatosRecibo {
   metodoPago: string;
 }
 
-export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onClose: () => void }) {
+function escaparHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }
+    return entities[character] || character
+  })
+}
+
+export default function ReciboPago({
+  datos,
+  onClose,
+  titulo = 'Pago Registrado',
+}: {
+  datos: DatosRecibo;
+  onClose: () => void;
+  titulo?: string;
+}) {
   const imprimir = () => {
     const ventana = window.open('', '_blank', 'width=400,height=600');
     if (!ventana) return;
 
+    const folio = escaparHtml(datos.folio);
+    const nombre = escaparHtml(datos.cliente.nombre);
+    const telefono = datos.cliente.telefono ? escaparHtml(datos.cliente.telefono) : '';
+    const metodoPago = escaparHtml(datos.metodoPago);
     const fechaFormateada = new Date(datos.fecha).toLocaleString('es-MX', {
       day: '2-digit', month: '2-digit', year: 'numeric',
       hour: '2-digit', minute: '2-digit'
@@ -27,7 +52,7 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
 <html>
 <head>
 <meta charset="UTF-8">
-<title>Recibo ${datos.folio}</title>
+<title>Recibo ${folio}</title>
 <style>
   @page {
     size: 58mm auto;
@@ -97,7 +122,7 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
   
   <div class="fila">
     <span class="pequeno">Folio:</span>
-    <span class="pequeno"><strong>${datos.folio}</strong></span>
+    <span class="pequeno"><strong>${folio}</strong></span>
   </div>
   <div class="fila">
     <span class="pequeno">Fecha:</span>
@@ -108,12 +133,12 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
   
   <div class="titulo">Cliente</div>
   <div style="word-wrap: break-word; margin-bottom: 2mm;">
-    <strong>${datos.cliente.nombre}</strong>
+    <strong>${nombre}</strong>
   </div>
-  ${datos.cliente.telefono ? `
+  ${telefono ? `
   <div class="fila">
     <span class="pequeno">Tel:</span>
-    <span class="pequeno">${datos.cliente.telefono}</span>
+    <span class="pequeno">${telefono}</span>
   </div>
   ` : ''}
   
@@ -130,7 +155,7 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
   </div>
   <div class="fila">
     <span class="pequeno">Metodo pago:</span>
-    <span class="pequeno">${datos.metodoPago}</span>
+    <span class="pequeno">${metodoPago}</span>
   </div>
   
   <div class="total-box">
@@ -152,7 +177,7 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
   <div class="centro pequeno">
     <div>Gracias por su preferencia</div>
     <div style="margin-top: 1mm;">Este documento es su comprobante</div>
-    <div class="barcode">||||| ${datos.folio} |||||</div>
+    <div class="barcode">||||| ${folio} |||||</div>
   </div>
 </body>
 </html>`;
@@ -184,7 +209,7 @@ export default function ReciboPago({ datos, onClose }: { datos: DatosRecibo; onC
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
             </svg>
           </div>
-          <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">Pago Registrado</h3>
+          <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter">{titulo}</h3>
           <p className="text-xs font-bold text-slate-500 mt-1">Folio: {datos.folio}</p>
         </div>
 

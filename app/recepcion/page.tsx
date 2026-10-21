@@ -8,10 +8,22 @@ import ModalAltaCliente from '@/components/ModalAltaCliente';
 import AccionesCaja from '@/components/AccionesCaja';
 import BotonEliminarCliente from '@/components/BotonEliminarCliente';
 import AutorizacionesRecepcion from '@/components/AutorizacionesRecepcion';
+import HistorialRecibosCliente from '@/components/HistorialRecibosCliente';
 import { getReceptionMovementRequests } from '@/utils/movement-authorizations';
 
 interface RecepcionPageProps {
   searchParams: Promise<{ q?: string; start?: string; end?: string; falta_cita?: string }>;
+}
+
+interface ReciboCliente {
+  folio: string;
+  fecha: string;
+  cliente: { nombre: string; telefono: string | null };
+  costoTotal: number;
+  saldoAnterior: number;
+  montoAbonado: number;
+  nuevoSaldo: number;
+  metodoPago: string;
 }
 
 // Función helper para detectar si un cliente tiene falta de cita
@@ -80,6 +92,75 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
   }
 
   const { data: clientes } = await query.order('fecha_registro', { ascending: false });
+  const clienteIds = (clientes || []).map((cliente) => cliente.id);
+  const recibosPorCliente = new Map<string, ReciboCliente[]>();
+
+  if (clienteIds.length > 0) {
+    const [{ data: abonos, error: errorAbonos }, { data: pagos, error: errorPagos }] = await Promise.all([
+      supabase
+      .from('abonos')
+      .select('id, cliente_id, monto, metodo_pago, folio, created_at')
+      .in('cliente_id', clienteIds)
+      .order('created_at', { ascending: true }),
+      supabase
+        .from('pagos')
+        .select('id, cliente_id, monto, metodo_pago, fecha_pago')
+        .in('cliente_id', clienteIds)
+        .order('fecha_pago', { ascending: true }),
+    ]);
+
+    if (errorAbonos) {
+      console.error('Error al cargar el historial de recibos de recepción:', errorAbonos.message);
+      throw new Error('No se pudo cargar el historial de recibos de pago.');
+    }
+    if (errorPagos) {
+      console.error('Error al cargar los pagos de recepción:', errorPagos.message);
+      throw new Error('No se pudo cargar el historial de pagos.');
+    }
+
+    const clientesPorId = new Map((clientes || []).map((cliente) => [cliente.id, cliente]));
+    const movimientos = [
+      ...(abonos || []).map((abono) => ({
+        id: String(abono.id),
+        clienteId: abono.cliente_id,
+        monto: abono.monto,
+        metodoPago: abono.metodo_pago,
+        folio: abono.folio,
+        fecha: abono.created_at,
+      })),
+      ...(pagos || []).map((pago) => ({
+        id: String(pago.id),
+        clienteId: pago.cliente_id,
+        monto: pago.monto,
+        metodoPago: pago.metodo_pago,
+        folio: `PG-${String(pago.id).slice(-8).toUpperCase()}`,
+        fecha: pago.fecha_pago,
+      })),
+    ].sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime());
+
+    for (const movimiento of movimientos) {
+      const cliente = clientesPorId.get(movimiento.clienteId);
+      if (!cliente) continue;
+
+      const recibos = recibosPorCliente.get(movimiento.clienteId) || [];
+      const costoTotal = Number(cliente.costo_total) || 0;
+      const montoAbonado = Number(movimiento.monto) || 0;
+      const totalAbonadoAnterior = recibos.reduce((total, recibo) => total + recibo.montoAbonado, 0);
+      const saldoAnterior = costoTotal - totalAbonadoAnterior;
+
+      recibos.push({
+        folio: movimiento.folio || movimiento.id,
+        fecha: movimiento.fecha,
+        cliente: { nombre: cliente.nombre, telefono: cliente.telefono },
+        costoTotal,
+        saldoAnterior,
+        montoAbonado,
+        nuevoSaldo: saldoAnterior - montoAbonado,
+        metodoPago: movimiento.metodoPago || 'Efectivo',
+      });
+      recibosPorCliente.set(movimiento.clienteId, recibos);
+    }
+  }
 
   // 3. Filtrar clientes si el filtro de falta de cita está activo
   const clientesFiltrados = filtroFaltaCita 
@@ -296,6 +377,10 @@ export default async function RecepcionPage({ searchParams }: RecepcionPageProps
                             telefono={c.telefono}
                             saldoRestante={saldoRestante}
                             esCompleto={esCompleto}
+                          />
+                          <HistorialRecibosCliente
+                            clienteNombre={c.nombre}
+                            recibos={recibosPorCliente.get(c.id) || []}
                           />
                           <BotonEliminarCliente 
                             clienteId={c.id}

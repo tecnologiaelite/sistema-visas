@@ -216,8 +216,8 @@ export async function eliminarCliente(clienteId: string) {
   return { success: true, authorizationRequestId }
 }
 
-export async function solicitarPago(formData: FormData) {
-  const session = await requireReceptionSession()
+export async function registrarPago(formData: FormData) {
+  await requireReceptionSession()
   const clienteId = String(formData.get('cliente_id') || '').trim()
   const monto = Number.parseFloat(String(formData.get('monto') || ''))
   const metodoPago = String(formData.get('metodo') || 'Efectivo')
@@ -240,21 +240,24 @@ export async function solicitarPago(formData: FormData) {
   }
   if (!cliente) return { success: false, error: 'El cliente seleccionado ya no existe.' }
 
-  let authorizationRequestId: string
-  try {
-    authorizationRequestId = await createMovementRequest(
-      session,
-      'pago',
-      { clienteId, monto, metodoPago, fechaPago: new Date().toISOString() },
-      { cliente: cliente.nombre, monto, metodoPago },
-    )
-  } catch (requestError) {
-    console.error('Error al crear solicitud de autorización de pago:', requestError)
-    return { success: false, error: 'No se pudo crear la solicitud de autorización.' }
+  const { error: errorPago } = await supabase
+    .from('pagos')
+    .insert({
+      cliente_id: clienteId,
+      monto,
+      metodo_pago: metodoPago,
+      fecha_pago: new Date().toISOString(),
+    })
+
+  if (errorPago) {
+    console.error('Error al registrar pago de recepción:', errorPago.message)
+    return { success: false, error: 'No se pudo registrar el pago.' }
   }
 
-  revalidatePath('/admin/autorizaciones')
-  return { success: true, authorizationRequestId }
+  revalidatePath('/recepcion')
+  revalidatePath('/recepcion/pagos')
+  revalidatePath('/admin')
+  return { success: true }
 }
 
 export async function completarAutorizacion(requestId: string, formData: FormData) {

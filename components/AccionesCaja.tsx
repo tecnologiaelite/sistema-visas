@@ -2,6 +2,18 @@
 
 import { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import ReciboPago from '@/components/ReciboPago';
+
+interface DatosRecibo {
+  folio: string;
+  fecha: string;
+  cliente: { nombre: string; telefono: string | null };
+  costoTotal: number;
+  saldoAnterior: number;
+  montoAbonado: number;
+  nuevoSaldo: number;
+  metodoPago: string;
+}
 
 interface AccionesCajaProps {
   clienteId: string;
@@ -19,6 +31,7 @@ export default function AccionesCaja({
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [recibo, setRecibo] = useState<DatosRecibo | null>(null);
   const montoRef = useRef<HTMLInputElement>(null);
   const metodoRef = useRef<HTMLSelectElement>(null);
 
@@ -47,10 +60,11 @@ export default function AccionesCaja({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clienteId, monto, metodoPago })
       });
-      const result = await response.json();
+      const result: { success?: boolean; error?: string; recibo?: DatosRecibo } = await response.json();
       
-      if (response.ok && result.success && result.authorizationRequestId) {
-        setNotice('Solicitud enviada al administrador. El abono se registrará cuando se apruebe y confirmes el token.');
+      if (response.ok && result.success && result.recibo) {
+        setRecibo(result.recibo);
+        setNotice('Abono registrado correctamente.');
         setIsModalOpen(false);
         router.refresh();
       } else {
@@ -72,6 +86,12 @@ export default function AccionesCaja({
         >
           {notice}
         </span>
+      )}
+      {recibo && (
+        <ReciboPago
+          datos={recibo}
+          onClose={() => setRecibo(null)}
+        />
       )}
       <button
         onClick={() => setIsModalOpen(true)}

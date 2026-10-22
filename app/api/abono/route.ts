@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { getSession } from '@/utils/auth';
 import { createAdminClient } from '@/utils/supabase/admin';
-import { createMovementRequest } from '@/utils/movement-authorizations';
 
 export async function POST(request: Request) {
   const session = await getSession();
@@ -31,35 +30,23 @@ export async function POST(request: Request) {
   }
 
   const supabase = createAdminClient();
-  const { data: cliente, error: errorCliente } = await supabase
-      .from('clientes')
-      .select('id, nombre')
-      .eq('id', clienteId)
-      .maybeSingle();
+  const { data: resultado, error: errorAbono } = await supabase.rpc('registrar_abono_recepcion', {
+    p_cliente_id: clienteId,
+    p_monto: monto,
+    p_metodo_pago: metodoPago,
+  });
 
-  if (errorCliente) {
-    console.error('Error al consultar cliente para abono:', errorCliente.message);
-    return NextResponse.json({ success: false, error: 'No se pudo consultar el cliente.' }, { status: 500 });
-  }
-  if (!cliente) {
-    return NextResponse.json({ success: false, error: 'Cliente no encontrado' }, { status: 404 });
+  if (errorAbono) {
+    console.error('Error al registrar abono de recepción:', errorAbono.message);
+    return NextResponse.json({ success: false, error: 'No se pudo registrar el abono.' }, { status: 500 });
   }
 
-  try {
-    const authorizationRequestId = await createMovementRequest(
-      session,
-      'abono',
-      { clienteId, monto, metodoPago },
-      { cliente: cliente.nombre, monto, metodoPago },
-    );
-    revalidatePath('/recepcion');
-    revalidatePath('/admin/autorizaciones');
-    return NextResponse.json({ success: true, authorizationRequestId }, { status: 202 });
-  } catch (error) {
-    console.error('Error al solicitar autorización para abono:', error);
-    return NextResponse.json(
-      { success: false, error: 'No se pudo crear la solicitud de autorización.' },
-      { status: 500 },
-    );
+  if (!resultado || typeof resultado !== 'object' || !('recibo' in resultado)) {
+    console.error('La función de registro de abono devolvió una respuesta inválida.');
+    return NextResponse.json({ success: false, error: 'No se pudo confirmar el registro del abono.' }, { status: 500 });
   }
+
+  revalidatePath('/recepcion');
+  revalidatePath('/admin');
+  return NextResponse.json({ success: true, recibo: resultado.recibo });
 }

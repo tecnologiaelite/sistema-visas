@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { completarAutorizacion } from '@/app/recepcion/actions'
+import { completarAutorizacion, eliminarSolicitudRechazada } from '@/app/recepcion/actions'
 import type { MovementRequest } from '@/utils/movement-authorizations'
 import ReciboPago from '@/components/ReciboPago'
 
@@ -64,6 +64,29 @@ export default function AutorizacionesRecepcion({ solicitudes }: Props) {
     }
   }
 
+  const quitarSolicitudRechazada = async (requestId: string) => {
+    setPending(requestId)
+    setErrors((current) => ({ ...current, [requestId]: '' }))
+    try {
+      const result = await eliminarSolicitudRechazada(requestId)
+      if (result.success) {
+        router.refresh()
+      } else {
+        setErrors((current) => ({
+          ...current,
+          [requestId]: result.error || 'No se pudo quitar la solicitud.',
+        }))
+      }
+    } catch {
+      setErrors((current) => ({
+        ...current,
+        [requestId]: 'No se pudo contactar al servidor para quitar la solicitud.',
+      }))
+    } finally {
+      setPending(null)
+    }
+  }
+
   return (
     <>
       <section className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-5">
@@ -102,9 +125,24 @@ export default function AutorizacionesRecepcion({ solicitudes }: Props) {
                   La solicitud está en revisión. Cuando el administrador la apruebe, ingresa aquí el token.
                 </p>
               ) : solicitud.status === 'rejected' ? (
-                <p className="mt-2 text-xs font-medium text-rose-700">
-                  El administrador rechazó esta operación. Consulta con el administrador si necesitas volver a solicitarla.
-                </p>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs font-medium text-rose-700">
+                    El administrador rechazó esta operación. Consulta con el administrador si necesitas volver a solicitarla.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={pending === solicitud.id}
+                    onClick={() => quitarSolicitudRechazada(solicitud.id)}
+                    className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-[10px] font-black uppercase tracking-wider text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {pending === solicitud.id ? 'Quitando…' : 'Quitar aviso'}
+                  </button>
+                  {errors[solicitud.id] && (
+                    <p role="alert" className="w-full text-xs font-bold text-rose-700">
+                      {errors[solicitud.id]}
+                    </p>
+                  )}
+                </div>
               ) : (
                 <>
                   <p className="mt-2 text-xs font-medium text-slate-600">

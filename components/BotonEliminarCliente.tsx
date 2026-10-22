@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 
 interface BotonEliminarClienteProps {
   clienteId: string;
@@ -14,12 +13,11 @@ export default function BotonEliminarCliente({
   clienteNombre, 
   action 
 }: BotonEliminarClienteProps) {
-  const router = useRouter();
   const [isPending, setIsPending] = useState(false);
 
   const handleSubmit = async (formData: FormData) => {
     const confirmacion = confirm(
-      `¿Estás seguro de que deseas eliminar permanentemente el expediente de "${clienteNombre}"?\n\nEsta acción no se puede deshacer.`
+      `¿Solicitar autorización para eliminar el expediente de "${clienteNombre}"?\n\nEl expediente no se eliminará hasta que el administrador apruebe la solicitud y se ingrese el token.`
     );
     
     if (!confirmacion) return;
@@ -32,7 +30,7 @@ export default function BotonEliminarCliente({
         return;
       }
       alert('Solicitud enviada al administrador. El expediente no se eliminará hasta que la operación sea autorizada.');
-      router.refresh();
+      window.location.reload();
     } catch (error) {
       console.error("Error al eliminar:", error);
       alert("Ocurrió un error al solicitar la autorización del expediente.");

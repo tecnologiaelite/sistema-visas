@@ -4,6 +4,22 @@ import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { generateMovementToken, requireAdminSession } from '@/utils/movement-authorizations'
 
+export async function contarSolicitudesPendientes() {
+  await requireAdminSession()
+  const supabase = createAdminClient()
+  const { count, error } = await supabase
+    .from('movement_authorizations')
+    .select('id', { count: 'exact', head: true })
+    .eq('status', 'pending')
+
+  if (error) {
+    console.error('Error al contar solicitudes pendientes:', error.message)
+    return { success: false as const, error: 'No se pudieron consultar las autorizaciones pendientes.' }
+  }
+
+  return { success: true as const, count: count ?? 0 }
+}
+
 export async function aprobarSolicitud(requestId: string) {
   const session = await requireAdminSession()
   const token = generateMovementToken()

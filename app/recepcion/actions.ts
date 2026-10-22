@@ -287,3 +287,32 @@ export async function completarAutorizacion(requestId: string, formData: FormDat
   revalidatePath('/admin')
   return { success: true, result: data }
 }
+
+export async function eliminarSolicitudRechazada(requestId: string) {
+  const session = await requireReceptionSession()
+  const id = requestId.trim()
+  if (!id) {
+    return { success: false, error: 'La solicitud seleccionada no es válida.' }
+  }
+
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('movement_authorizations')
+    .delete()
+    .eq('id', id)
+    .eq('requested_by', session.id)
+    .eq('status', 'rejected')
+    .select('id')
+    .maybeSingle()
+
+  if (error) {
+    console.error('Error al quitar solicitud rechazada:', error.message)
+    return { success: false, error: 'No se pudo quitar la solicitud rechazada.' }
+  }
+  if (!data) {
+    return { success: false, error: 'La solicitud ya no está disponible para quitarse.' }
+  }
+
+  revalidatePath('/recepcion')
+  return { success: true }
+}

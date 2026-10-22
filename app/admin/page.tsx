@@ -5,6 +5,7 @@ import { createClient } from '@/utils/supabase/client'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import * as XLSX from 'xlsx'
 import Link from 'next/link'
+import ContadorAutorizaciones from '@/components/ContadorAutorizaciones'
 
 // --- INTERFACES ---
 interface Cliente {
@@ -597,9 +598,7 @@ export default function AdminDashboard() {
           <Link href="/admin/usuarios" className="bg-white border-2 border-slate-200 text-slate-700 px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-slate-50 transition shadow-sm">
             Configurar Personal
           </Link>
-          <Link href="/admin/autorizaciones" className="bg-amber-50 border-2 border-amber-200 text-amber-800 px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-amber-100 transition shadow-sm">
-            Autorizar movimientos
-          </Link>
+          <ContadorAutorizaciones />
           <button onClick={exportarExcel} className="bg-slate-900 text-white px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-indigo-600 transition-all shadow-lg">
             Descargar Excel
           </button>

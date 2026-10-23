@@ -109,6 +109,19 @@ export default function ReciboPago({
     letter-spacing: 2px;
     margin-top: 3mm;
   }
+  .aviso {
+    border: 1px solid #000;
+    padding: 2mm;
+    margin: 3mm 0;
+    text-align: center;
+    font-size: 10px;
+    line-height: 1.3;
+  }
+  .aviso-titulo {
+    font-size: 10px;
+    text-transform: uppercase;
+    margin-bottom: 1mm;
+  }
 </style>
 </head>
 <body>
@@ -172,6 +185,11 @@ export default function ReciboPago({
   
   ${datos.nuevoSaldo <= 0 ? '<div class="centro" style="margin-top: 3mm;"><strong>*** LIQUIDADO ***</strong></div>' : ''}
   
+  <div class="aviso">
+    <div class="aviso-titulo"><strong>Aviso importante</strong></div>
+    <div>Por políticas de la empresa, una vez realizado el pago no hay devoluciones.</div>
+  </div>
+
   <div class="linea"></div>
   
   <div class="centro pequeno">

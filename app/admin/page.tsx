@@ -23,6 +23,10 @@ interface Cliente {
   notas?: string;
   observaciones_seguimiento?: string;
   servicios_config?: { nombre: string } | null;
+  cliente_servicios?: {
+    servicio_id: number;
+    servicios_config?: { id: number; nombre: string } | null;
+  }[] | null;
   usuarios?: { nombre: string } | null;
 }
 
@@ -158,7 +162,7 @@ export default function AdminDashboard() {
     while (hasMore) {
       let query = supabase
         .from('clientes')
-        .select(`id, nombre, telefono, tipo_servicio_id, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre)`)
+        .select(`id, nombre, telefono, tipo_servicio_id, costo_total, total_pagado, saldo_pendiente, fecha_registro, estado_visa, fecha_cas, fecha_consulado, notas, observaciones_seguimiento, usuarios(nombre), servicios_config(nombre), cliente_servicios(servicio_id, servicios_config(id, nombre))`)
         .range(page * pageSize, (page + 1) * pageSize - 1)
 
       if (fechaInicio) query = query.gte('fecha_registro', `${fechaInicio}T00:00:00`)
@@ -381,6 +385,15 @@ export default function AdminDashboard() {
     return (Number(c.saldo_pendiente) || 0) > 0
   }
 
+  const obtenerNombresServicios = (c: Cliente): string => {
+    const nombresRelacionados = (c.cliente_servicios || [])
+      .map((servicio) => servicio.servicios_config?.nombre)
+      .filter((nombre): nombre is string => Boolean(nombre))
+
+    if (nombresRelacionados.length > 0) return nombresRelacionados.join(', ')
+    return c.servicios_config?.nombre || 'SIN SERVICIO'
+  }
+
   const clientesFiltrados = clientes.filter(c => {
     const coincideBusqueda =
       c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
@@ -396,7 +409,12 @@ export default function AdminDashboard() {
     const nombreAsesor = c.usuarios?.nombre || 'Sin Asignar'
     const coincideAsesor = asesorFiltro ? nombreAsesor === asesorFiltro : true
 
-    const coincideServicio = servicioFiltro ? c.tipo_servicio_id === servicioFiltro : true
+    const coincideServicio = servicioFiltro
+      ? c.tipo_servicio_id === servicioFiltro ||
+        (c.cliente_servicios || []).some(servicio =>
+          servicio.servicio_id === servicioFiltro || servicio.servicios_config?.id === servicioFiltro
+        )
+      : true
     const coincideDeudor = mostrarSoloDeudores ? esDeudor(c) : true
 
     return coincideBusqueda && coincideFiltroPendiente && coincideFiltroConPago && coincideFaltaCita && coincideAsesor && coincideServicio && coincideDeudor
@@ -619,7 +637,7 @@ export default function AdminDashboard() {
                 }`}
             >
               <div className="flex items-center justify-between">
-                <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Filtro Rango Fechas</h4>
+                <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Fecha de registro</h4>
                 {hayFiltroFechas && (
                   <span className="text-[9px] font-black text-indigo-600 uppercase tracking-wider mr-1">* Activo</span>
                 )}
@@ -819,6 +837,9 @@ export default function AdminDashboard() {
               <div className="min-w-0 flex-1">
                 <h3 className="text-lg md:text-xl font-black text-slate-800 uppercase tracking-tighter flex flex-wrap items-center gap-2">
                   Listado de Expedientes
+                  <span className="inline-block bg-slate-900 text-white px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
+                    Total: {clientesFiltrados.length.toLocaleString('es-MX')} cliente(s)
+                  </span>
                   {asesorFiltro && <span className="inline-block bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Asesor: {asesorFiltro}</span>}
                   {mostrarSoloConPago && <span className="inline-block bg-emerald-100 text-emerald-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">✓ Con pagos</span>}
                   {mostrarSoloPendientes && <span className="inline-block bg-rose-100 text-rose-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">Solo pendientes</span>}
@@ -912,7 +933,7 @@ export default function AdminDashboard() {
                             <div className="flex flex-col gap-1">
                               <span className="font-bold text-slate-600 text-xs">{c.usuarios?.nombre || 'Sin asignar'}</span>
                               <span className="text-[10px] font-black text-purple-600 uppercase tracking-tight bg-purple-50 px-2 py-0.5 rounded-md w-fit">
-                                {c.servicios_config?.nombre || 'SIN SERVICIO'}
+                                {obtenerNombresServicios(c)}
                               </span>
                             </div>
                           </td>
@@ -982,7 +1003,7 @@ export default function AdminDashboard() {
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
                                     <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Tipo de Servicio</span>
                                     <span className="text-xs font-black bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full uppercase inline-block">
-                                      {c.servicios_config?.nombre || 'VISA CONSULAR'}
+                                      {obtenerNombresServicios(c)}
                                     </span>
                                   </div>
                                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">

@@ -387,7 +387,10 @@ export default function AdminDashboard() {
 
   const obtenerNombresServicios = (c: Cliente): string => {
     const nombresRelacionados = (c.cliente_servicios || [])
-      .map((servicio) => servicio.servicios_config?.nombre)
+      .map((servicio) =>
+        servicio.servicios_config?.nombre ||
+        servicios.find(item => item.id === servicio.servicio_id)?.nombre
+      )
       .filter((nombre): nombre is string => Boolean(nombre))
 
     if (nombresRelacionados.length > 0) return nombresRelacionados.join(', ')

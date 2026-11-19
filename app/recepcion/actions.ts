@@ -37,9 +37,14 @@ export async function registrarCliente(formData: FormData) {
     no_aplica_cas: formData.get('no_aplica_cas') === 'true',
     no_aplica_consulado: formData.get('no_aplica_consulado') === 'true',
   }
+  const tipoServicioInput = String(formData.get('tipo_servicio_id') || '').trim()
+  const tipoServicioId = tipoServicioInput ? Number(tipoServicioInput) : null
 
   if (!dataCliente.nombre || !Number.isFinite(dataCliente.costo_total) || dataCliente.costo_total < 0) {
     return { success: false, error: 'Revisa el nombre y el costo total del cliente.' }
+  }
+  if (tipoServicioInput && (!Number.isInteger(tipoServicioId) || (tipoServicioId ?? 0) <= 0)) {
+    return { success: false, error: 'Selecciona un tipo de servicio válido.' }
   }
 
   if (id) {
@@ -115,6 +120,7 @@ export async function registrarCliente(formData: FormData) {
     .from('clientes')
     .insert([{
       ...dataCliente,
+      ...(tipoServicioId !== null ? { tipo_servicio_id: tipoServicioId } : {}),
       total_pagado: 0,
       estado_visa: 'Pendiente',
     }])

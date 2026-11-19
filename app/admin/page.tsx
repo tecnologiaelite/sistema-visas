@@ -391,7 +391,9 @@ export default function AdminDashboard() {
       .filter((nombre): nombre is string => Boolean(nombre))
 
     if (nombresRelacionados.length > 0) return nombresRelacionados.join(', ')
-    return c.servicios_config?.nombre || 'SIN SERVICIO'
+    return c.servicios_config?.nombre ||
+      servicios.find(servicio => servicio.id === c.tipo_servicio_id)?.nombre ||
+      'SIN SERVICIO'
   }
 
   const clientesFiltrados = clientes.filter(c => {
